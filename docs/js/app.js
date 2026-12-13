@@ -12,7 +12,8 @@ import {
   buildFullSoundtrack,
   decodeCustomMusicFile,
   playPcmBuffer,
-  stopPreviewAudio
+  stopPreviewAudio,
+  unlockAudio
 } from "./audio.js";
 import {
   SIZE_DIMS,
@@ -33,6 +34,7 @@ import {
   decodeAudioBufferToPcm,
   prepareVoiceTracksForQuestions,
   speakBrowserPreview,
+  stopBrowserPreview,
   synthesizeTextSegment
 } from "./tts.js";
 
@@ -77,7 +79,10 @@ let ACTIVE_REC_TARGET = null;
 
 let ANIM_RAF = null;
 let IS_PLAYING_PREVIEW = false;
+let ANIM_PREVIEW_TOKEN = 0;
+let ANIM_ABORT = null;
 let IS_TESTING_AUDIO = false;
+let IS_SERVER_AVAILABLE = false;
 let EXPORT_ABORT = null;
 let LAST_VIDEO_URL = null;
 let LAST_VIDEO_BLOB = null;
@@ -617,19 +622,25 @@ $("stageScrubber").addEventListener("input", () => {
 
 // Animated Preview Player
 function stopAnimatedPreview({ keepFrame = false } = {}) {
+  ANIM_PREVIEW_TOKEN++;
+  if (ANIM_ABORT) {
+    try { ANIM_ABORT.abort(); } catch (_) {}
+    ANIM_ABORT = null;
+  }
   if (ANIM_RAF) {
     cancelAnimationFrame(ANIM_RAF);
     ANIM_RAF = null;
   }
   IS_PLAYING_PREVIEW = false;
   stopPreviewAudio();
+  stopBrowserPreview();
   $("playPreviewLabel").textContent = "معاينة متحركة";
   $("btnPlayPreview").classList.remove("btn-danger");
   $("btnPlayPreview").classList.add("btn-primary");
   if (!keepFrame) renderStaticPreview();
 }
 
-function toggleAnimatedPreview() {
+async function toggleAnimatedPreview() {
   if (IS_PLAYING_PREVIEW) {
     stopAnimatedPreview();
     return;
@@ -639,12 +650,64 @@ function toggleAnimatedPreview() {
     return;
   }
 
+  // Unlock browser audio synchronously inside user gesture before any async TTS call
+  const vCfg = getVoiceConfig();
+  const needsAsyncTts =
+    vCfg.provider === "gemini" ||
+    vCfg.provider === "azure" ||
+    vCfg.provider === "google_cloud" ||
+    vCfg.provider === "edge";
+
+  unlockAudio({ primeElement: needsAsyncTts });
+  stopAudioTestUI({ stopAudio: true });
+  stopBrowserPreview();
+
+  const myToken = ++ANIM_PREVIEW_TOKEN;
   setPreviewScene("question");
   const cfg = buildConfig();
   const q = PARSED_QS[CUR_IDX];
   const singleCfg = { ...cfg, enableIntro: false, enableOutro: false, transition: "none" };
-  const localVoice = STATE.voiceProvider === "record_upload" ? buildLocalVoiceMap([q]) : null;
-  const timeline = buildTimeline(singleCfg, [q], localVoice);
+
+  IS_PLAYING_PREVIEW = true;
+  $("btnPlayPreview").classList.remove("btn-primary");
+  $("btnPlayPreview").classList.add("btn-danger");
+
+  let voiceMap = null;
+  if (vCfg.provider === "record_upload") {
+    voiceMap = buildLocalVoiceMap([q]);
+  } else if (needsAsyncTts) {
+    const canTryEdge = vCfg.provider === "edge" && (!!vCfg.serverUrl || IS_SERVER_AVAILABLE);
+    const canTryKeyed =
+      (vCfg.provider === "gemini" && !!vCfg.geminiKey) ||
+      (vCfg.provider === "azure" && !!vCfg.azureKey) ||
+      (vCfg.provider === "google_cloud" && !!vCfg.gcloudKey);
+
+    if (canTryEdge || canTryKeyed) {
+      $("playPreviewLabel").textContent = "تجهيز الصوت...";
+      ANIM_ABORT = new AbortController();
+      try {
+        voiceMap = await prepareVoiceTracksForQuestions({
+          questions: [q],
+          voiceCfg: vCfg,
+          recordedVoiceMap: RECORDED_VOICE_MAP,
+          uploadedVoiceMap: UPLOADED_VOICE_MAP,
+          signal: ANIM_ABORT.signal
+        });
+      } catch (err) {
+        if (err?.name === "AbortError" || myToken !== ANIM_PREVIEW_TOKEN) return;
+        showToast(`⚠️ تعذر التعليق الصوتي في المعاينة — سيتم تشغيل الموسيقى والمؤثرات`);
+      } finally {
+        ANIM_ABORT = null;
+      }
+      if (myToken !== ANIM_PREVIEW_TOKEN || !IS_PLAYING_PREVIEW) return;
+    } else if (vCfg.provider === "edge") {
+      showToast("💡 Edge Neural يحتاج رابط سيرفر أو سكربت Colab — جاري تشغيل الموسيقى والمؤثرات");
+    } else {
+      showToast("💡 أدخل مفتاح API في تبويب «الصوت» لسماع التعليق الصوتي — جاري تشغيل الموسيقى");
+    }
+  }
+
+  const timeline = buildTimeline(singleCfg, [q], voiceMap);
   CUR_SINGLE_TIMELINE = timeline;
   const totalSec = timeline.totalSec;
   const [width, height] = SIZE_DIMS[cfg.sizeKey] || [1280, 720];
@@ -658,6 +721,13 @@ function toggleAnimatedPreview() {
   const transB = document.createElement("canvas");
   transB.width = width; transB.height = height;
 
+  const hasMusic = cfg.musicVol > 0.005 && (cfg.musicStyle !== "none" || !!CUSTOM_MUSIC_PCM);
+  const hasSfx = cfg.sfxVol > 0.005;
+  const hasVoice = (timeline.voiceEvents?.length || 0) > 0;
+  if (!hasMusic && !hasSfx && !hasVoice) {
+    showToast("🔇 الصوت مكتوم حالياً — ارفع مستوى الموسيقى أو المؤثرات من تبويب «الصوت»");
+  }
+
   const pcm = buildFullSoundtrack({
     totalSec,
     sfxEvents: timeline.sfxEvents,
@@ -670,17 +740,14 @@ function toggleAnimatedPreview() {
     customMusicPcm: CUSTOM_MUSIC_PCM
   });
 
-  IS_PLAYING_PREVIEW = true;
   $("playPreviewLabel").textContent = "إيقاف";
-  $("btnPlayPreview").classList.remove("btn-primary");
-  $("btnPlayPreview").classList.add("btn-danger");
   $("scrubTotalTime").textContent = fmtMMSS(totalSec);
 
   playPcmBuffer(pcm);
   const startTime = performance.now();
 
   const tick = (now) => {
-    if (!IS_PLAYING_PREVIEW) return;
+    if (!IS_PLAYING_PREVIEW || myToken !== ANIM_PREVIEW_TOKEN) return;
     const elapsed = (now - startTime) / 1000;
     if (elapsed >= totalSec) {
       stopAnimatedPreview();
@@ -1390,34 +1457,69 @@ SLIDER_MAP.forEach(([slId, valId, fmt]) => {
   });
 });
 
-// Audio Test Button
-$("btnTestAudio").addEventListener("click", () => {
+// Audio Test Buttons (Sidebar + Theater Transport Quick Test)
+function stopAudioTestUI({ stopAudio = false } = {}) {
+  if (stopAudio) stopPreviewAudio();
+  IS_TESTING_AUDIO = false;
+  if ($("btnTestAudio")) $("btnTestAudio").textContent = "🔊 تجربة";
+  if ($("quickAudioLabel")) $("quickAudioLabel").textContent = "اختبار الصوت";
+  if ($("btnQuickAudio")) $("btnQuickAudio").classList.remove("btn-danger");
+}
+
+function toggleAudioTest() {
   if (IS_TESTING_AUDIO) {
-    stopPreviewAudio();
-    IS_TESTING_AUDIO = false;
-    $("btnTestAudio").textContent = "🔊 تجربة";
+    stopAudioTestUI({ stopAudio: true });
     return;
   }
+  if (IS_PLAYING_PREVIEW) stopAnimatedPreview({ keepFrame: true });
+  stopBrowserPreview();
+  // Synchronous gesture unlock without priming silent WAV (real WAV plays immediately below)
+  unlockAudio({ primeElement: false });
+
   const cfg = buildConfig();
+  const musicActive = cfg.musicVol > 0.005 && (cfg.musicStyle !== "none" || !!CUSTOM_MUSIC_PCM);
+  const sfxActive = cfg.sfxVol > 0.005;
+  const mutedNotice = !musicActive && !sfxActive;
+
   const pcm = buildFullSoundtrack({
-    totalSec: 5.0,
-    sfxEvents: [[0.2, "q_in"], [1.1, "opt_pop"], [2.0, "tick"], [2.9, "ding"], [3.7, "lift"]],
-    musicVol: cfg.musicVol,
-    sfxVol: cfg.sfxVol,
-    musicStyle: cfg.musicStyle,
+    totalSec: 4.5,
+    sfxEvents: [[0.15, "q_in"], [1.0, "opt_pop"], [1.85, "tick"], [2.65, "ding"], [3.4, "lift"]],
+    musicVol: mutedNotice ? 0.45 : cfg.musicVol,
+    sfxVol: mutedNotice ? 0.75 : cfg.sfxVol,
+    musicStyle: mutedNotice ? "calm_piano" : cfg.musicStyle,
     customMusicPcm: CUSTOM_MUSIC_PCM
   });
+
   IS_TESTING_AUDIO = true;
-  $("btnTestAudio").textContent = "⏹️ إيقاف";
+  if ($("btnTestAudio")) $("btnTestAudio").textContent = "⏹️ إيقاف";
+  if ($("quickAudioLabel")) $("quickAudioLabel").textContent = "إيقاف الصوت";
+  if ($("btnQuickAudio")) $("btnQuickAudio").classList.add("btn-danger");
+
+  if (mutedNotice) {
+    showToast("🔊 صوت اختباري — ارفع مستوى الموسيقى أو المؤثرات من تبويب «الصوت»");
+  }
+
   playPcmBuffer(pcm, () => {
-    IS_TESTING_AUDIO = false;
-    $("btnTestAudio").textContent = "🔊 تجربة";
+    stopAudioTestUI({ stopAudio: false });
   });
-});
+}
+
+$("btnTestAudio").addEventListener("click", toggleAudioTest);
+$("btnQuickAudio")?.addEventListener("click", toggleAudioTest);
 
 // =========================================================================
 // 7. ALL 6 FREE VOICEOVER ENGINES + MIC RECORDER + MP3 UPLOAD
 // =========================================================================
+
+function updateEdgeNotice() {
+  const notice = $("edgeServerNotice");
+  if (!notice) return;
+  const hasUrl = !!($("inEdgeServerUrl")?.value.trim() || $("inServerUrl")?.value.trim());
+  notice.hidden = STATE.voiceProvider !== "edge" || hasUrl || IS_SERVER_AVAILABLE;
+}
+
+$("inEdgeServerUrl")?.addEventListener("input", updateEdgeNotice);
+$("inServerUrl")?.addEventListener("input", updateEdgeNotice);
 
 function setVoiceProvider(provider) {
   STATE.voiceProvider = provider || "none";
@@ -1434,6 +1536,7 @@ function setVoiceProvider(provider) {
   $("panelVoiceGcloud").hidden = STATE.voiceProvider !== "google_cloud";
   $("panelVoiceRecord").hidden = STATE.voiceProvider !== "record_upload";
 
+  updateEdgeNotice();
   updateSummaryMetrics();
   scheduleAutoSave();
 }
@@ -1461,6 +1564,11 @@ function updateMicStatusUI() {
 }
 
 async function toggleMicRecording(part) {
+  unlockAudio({ primeElement: false });
+  if (IS_PLAYING_PREVIEW) stopAnimatedPreview({ keepFrame: true });
+  stopAudioTestUI({ stopAudio: true });
+  stopBrowserPreview();
+
   const q = PARSED_QS[CUR_IDX];
   if (!q) {
     showToast("⚠️ أضف سؤالاً أولاً للتسجيل");
@@ -1474,7 +1582,7 @@ async function toggleMicRecording(part) {
   }
   if (ACTIVE_RECORDER) ACTIVE_RECORDER.stop();
 
-  if (!navigator.mediaDevices?.getUserMedia) {
+  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
     showToast("❌ المتصفح لا يدعم التسجيل بالميكروفون");
     return;
   }
@@ -1482,7 +1590,11 @@ async function toggleMicRecording(part) {
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     const chunks = [];
-    const mr = new MediaRecorder(stream);
+    const recMimes = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"];
+    const pickedMime = typeof MediaRecorder.isTypeSupported === "function"
+      ? recMimes.find((m) => MediaRecorder.isTypeSupported(m))
+      : null;
+    const mr = pickedMime ? new MediaRecorder(stream, { mimeType: pickedMime }) : new MediaRecorder(stream);
     ACTIVE_RECORDER = mr;
     ACTIVE_REC_TARGET = { qNum: q.num, part };
 
@@ -1502,7 +1614,7 @@ async function toggleMicRecording(part) {
 
       if (!chunks.length || !target) return;
       try {
-        const blob = new Blob(chunks, { type: mr.mimeType || "audio/webm" });
+        const blob = new Blob(chunks, { type: mr.mimeType || pickedMime || "audio/webm" });
         const decoded = await decodeAudioBufferToPcm(await blob.arrayBuffer());
         const existing = RECORDED_VOICE_MAP.get(target.qNum) || {};
         existing[target.part] = decoded;
@@ -1613,7 +1725,12 @@ $("btnTestVoice").addEventListener("click", async () => {
   const vCfg = getVoiceConfig();
   if (vCfg.provider === "none") return showToast("اختر مصدر صوت أولاً");
 
+  if (IS_PLAYING_PREVIEW) stopAnimatedPreview({ keepFrame: true });
+  stopAudioTestUI({ stopAudio: true });
+  stopBrowserPreview();
+
   if (vCfg.provider === "record_upload") {
+    unlockAudio({ primeElement: false });
     const localMap = buildLocalVoiceMap([q]);
     const clip = localMap.get(q.num)?.q || localMap.get(q.num)?.exp;
     if (!clip) return showToast("⚠️ سجّل صوتك أو ارفع ملف MP3 لهذا السؤال أولاً");
@@ -1621,6 +1738,9 @@ $("btnTestVoice").addEventListener("click", async () => {
     showToast("🔊 جاري تشغيل الصوت المسجّل...");
     return;
   }
+
+  // Prime audio synchronously before awaiting remote TTS synthesis so mobile browsers keep playback unlocked
+  unlockAudio({ primeElement: true });
 
   const btn = $("btnTestVoice");
   btn.disabled = true;
@@ -1642,6 +1762,9 @@ $("btnTestVoice").addEventListener("click", async () => {
 });
 
 $("btnTestBrowserVoice").addEventListener("click", () => {
+  unlockAudio({ primeElement: false });
+  if (IS_PLAYING_PREVIEW) stopAnimatedPreview({ keepFrame: true });
+  stopAudioTestUI({ stopAudio: true });
   const q = PARSED_QS[CUR_IDX];
   if (!q) return;
   const scripts = buildQuestionScripts(q, STATE.voiceScope);
@@ -1732,7 +1855,10 @@ $("btnCloseResult").addEventListener("click", () => {
 });
 
 async function runExport() {
+  unlockAudio({ primeElement: true });
   if (IS_PLAYING_PREVIEW) stopAnimatedPreview();
+  stopAudioTestUI({ stopAudio: true });
+  stopBrowserPreview();
   const selected = getSelectedQuestions();
   if (!selected.length) {
     showToast("⚠️ من فضلك أضف الأسئلة أولاً");
@@ -1765,7 +1891,10 @@ async function runExport() {
       });
       $("exportProgressView").hidden = true;
       $("exportResultView").hidden = false;
-      $("resVideo").src = srvRes.streamUrl;
+      const vid = $("resVideo");
+      vid.muted = false;
+      vid.volume = 1.0;
+      vid.src = srvRes.streamUrl;
       $("resDownload").href = srvRes.downloadUrl;
       $("resDownload").download = srvRes.filename;
       $("resMeta").innerHTML = srvRes.metaHtml;
@@ -1799,23 +1928,29 @@ async function runExport() {
       const voiceBadge = voiceTracksMap?.size > 0
         ? ` • 🎙️ ${VOICE_LABELS[voiceCfg.provider] || "تعليق صوتي"}`
         : "";
+      const audioBadge = res.hasAudio
+        ? " • 🔊 صوت مدمج"
+        : " • 🔇 صامت";
 
       $("exportProgressView").hidden = true;
       $("exportResultView").hidden = false;
-      $("resVideo").src = LAST_VIDEO_URL;
+      const vid = $("resVideo");
+      vid.muted = false;
+      vid.volume = 1.0;
+      vid.src = LAST_VIDEO_URL;
       $("resDownload").href = LAST_VIDEO_URL;
       $("resDownload").download = res.filename;
       $("resMeta").innerHTML =
-        `✅ فيديو MP4 قياسي جاهز لواتساب ويوتيوب!<br>` +
+        `✅ فيديو جاهز للمشاركة والتشغيل!<br>` +
         `⏱️ المدة: <b dir="ltr">${fmtMMSS(res.durationSec)}</b> (${res.durationSec.toFixed(1)} ث) • ` +
         `📐 الدقة: <b dir="ltr">${res.width}×${res.height}</b> • ` +
-        `💾 الحجم: <b dir="ltr">${res.sizeMb} MB</b> • <span dir="ltr">${res.codecsLabel}</span>${voiceBadge}`;
+        `💾 الحجم: <b dir="ltr">${res.sizeMb} MB</b> • <span dir="ltr">${res.codecsLabel}</span>${audioBadge}${voiceBadge}`;
 
       const testFile = new File([res.blob], res.filename, { type: res.mimeType });
       $("btnShareVideo").hidden = !(navigator.canShare && navigator.canShare({ files: [testFile] }));
     }
 
-    showToast("✅ تم إنتاج الفيديو MP4 بنجاح!");
+    showToast("✅ تم إنتاج الفيديو بنجاح مع الصوت!");
   } catch (err) {
     $("exportProgressView").hidden = true;
     $("exportStageCard").hidden = true;
@@ -2075,11 +2210,25 @@ function updateEngineBadge() {
   const badge = $("engineBadge");
   if (STATE.engineMode === "server") {
     badge.textContent = "سيرفر FFmpeg + Edge TTS";
-  } else if (BROWSER_CAPS?.canWebCodecsMp4) {
-    badge.textContent = `MP4 حقيقي (H.264 + ${(BROWSER_CAPS.audioMuxCodec || "AAC").toUpperCase()})`;
+  } else if (BROWSER_CAPS?.canWebCodecsMp4 && BROWSER_CAPS.audioMuxCodec === "aac") {
+    badge.textContent = "MP4 حقيقي (H.264 + AAC)";
+  } else if (BROWSER_CAPS?.mediaRecorderMp4HasAac) {
+    badge.textContent = "MP4 قياسي (H.264 + AAC)";
+  } else if (BROWSER_CAPS?.canWebCodecsMp4 && BROWSER_CAPS.audioMuxCodec) {
+    badge.textContent = `MP4 حقيقي (H.264 + ${BROWSER_CAPS.audioMuxCodec.toUpperCase()})`;
   } else {
     badge.textContent = "محرك المتصفح المباشر";
   }
+}
+
+function initGlobalAudioUnlock() {
+  const onFirstGesture = () => {
+    unlockAudio({ primeElement: true });
+    document.removeEventListener("pointerdown", onFirstGesture, true);
+    document.removeEventListener("keydown", onFirstGesture, true);
+  };
+  document.addEventListener("pointerdown", onFirstGesture, { capture: true, passive: true });
+  document.addEventListener("keydown", onFirstGesture, { capture: true, passive: true });
 }
 
 async function boot() {
@@ -2087,6 +2236,7 @@ async function boot() {
   initDialogFallbacks();
   initPopoverMenu();
   initInspectorTabs();
+  initGlobalAudioUnlock();
 
   $("inQuestions").value = SAMPLES.model2;
 
@@ -2096,6 +2246,7 @@ async function boot() {
   } catch (_) {}
 
   syncMaxFitControlsUI();
+  updateEdgeNotice();
   refreshParsed();
   populateVisualEditor();
   document.querySelector(".phase-pill.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -2113,9 +2264,11 @@ async function boot() {
       if (resp.ok) {
         const data = await resp.json();
         if (data?.ok && data.engine === "playwright-ffmpeg") {
+          IS_SERVER_AVAILABLE = true;
           STATE.engineMode = "server";
           setGroupActive("chipsEngineMode", "server");
           $("serverUrlWrap").hidden = false;
+          updateEdgeNotice();
           updateEngineBadge();
         }
       }
