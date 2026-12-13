@@ -8,7 +8,7 @@
 //  6) Browser Web Speech API (instant offline speech preview)
 //  + Free Colab Batch Generator (.py) for 500+ questions (Edge-TTS & XTTS-v2 voice cloning)
 
-import { SAMPLE_RATE } from "./audio.js";
+import { decodeAudioDataSafe } from "./audio.js";
 
 export const EDGE_VOICES = [
   { id: "ar-EG-ShakirNeural", label: "شاكر (مصري — رجل)" },
@@ -242,22 +242,10 @@ export function buildQuestionScripts(q, scope = "q_ans_exp", opts = {}) {
 }
 
 /**
- * Decodes any audio ArrayBuffer (MP3, WAV, OGG, WebM) into a mono Float32Array at 44100 Hz.
+ * Decodes any audio ArrayBuffer (MP3, WAV, OGG, WebM, M4A) into a mono Float32Array at 44100 Hz.
  */
 export async function decodeAudioBufferToPcm(arrayBuffer) {
-  const probeCtx = new OfflineAudioContext(1, 1, SAMPLE_RATE);
-  const decoded = await probeCtx.decodeAudioData(arrayBuffer.slice(0));
-  const targetLen = Math.max(1, Math.ceil(decoded.duration * SAMPLE_RATE));
-  const resampler = new OfflineAudioContext(1, targetLen, SAMPLE_RATE);
-  const src = resampler.createBufferSource();
-  src.buffer = decoded;
-  src.connect(resampler.destination);
-  src.start(0);
-  const rendered = await resampler.startRendering();
-  return {
-    pcm: rendered.getChannelData(0),
-    duration: rendered.duration
-  };
+  return decodeAudioDataSafe(arrayBuffer);
 }
 
 function base64ToArrayBuffer(b64) {
@@ -330,6 +318,43 @@ function synthesizeViaAndroidBridge(text, voice, rate, signal) {
   });
 }
 
+function wrapRawPcm16AsWav(pcmBuffer, sampleRate = 24000, numChannels = 1) {
+  const dataBytes = new Uint8Array(pcmBuffer);
+  const blockAlign = numChannels * 2;
+  const out = new ArrayBuffer(44 + dataBytes.byteLength);
+  const view = new DataView(out);
+  const writeStr = (off, s) => {
+    for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i));
+  };
+  writeStr(0, "RIFF");
+  view.setUint32(4, 36 + dataBytes.byteLength, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, numChannels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * blockAlign, true);
+  view.setUint16(32, blockAlign, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, "data");
+  view.setUint32(40, dataBytes.byteLength, true);
+  new Uint8Array(out, 44).set(dataBytes);
+  return out;
+}
+
+function looksLikeContainerAudio(buf) {
+  if (!buf || buf.byteLength < 4) return false;
+  const b = new Uint8Array(buf, 0, 4);
+  // RIFF (WAV), ID3 (MP3), OggS, fLaC, or MP3 frame sync (0xFF 0xE0+)
+  if (b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46) return true;
+  if (b[0] === 0x49 && b[1] === 0x44 && b[2] === 0x33) return true;
+  if (b[0] === 0x4f && b[1] === 0x67 && b[2] === 0x67 && b[3] === 0x53) return true;
+  if (b[0] === 0x66 && b[1] === 0x4c && b[2] === 0x61 && b[3] === 0x43) return true;
+  if (b[0] === 0xff && (b[1] & 0xe0) === 0xe0) return true;
+  return false;
+}
+
 // Session-level TTS cache to avoid regenerating identical text
 const TTS_CACHE = new Map();
 
@@ -389,7 +414,7 @@ export async function synthesizeTextSegment(text, voiceCfg, signal) {
           if (j?.detail) detail = j.detail;
         } catch (_) {}
         throw new Error(
-          `${detail}\nتلميح: يعمل Edge TTS مجاناً ومباشرة داخل تطبيق الأندرويد (APK) بدون سيرفر، أو عبر سيرفر Docker / Hugging Face Spaces في المتصفح.`
+          `${detail}\nتلميح: يعمل Edge TTS مجاناً ومباشرة داخل تطبيق الأندرويد (APK) بدون سيرفر، أو عبر سيرفر Docker / Hugging Face Spaces أو سكربت Colab المجاني. للتشغيل المباشر من المتصفح الآن، اختر «Gemini 3.8 TTS» أو «صوتك / MP3».`
         );
       }
       audioBuf = await resp.arrayBuffer();
@@ -443,12 +468,22 @@ export async function synthesizeTextSegment(text, voiceCfg, signal) {
     }
 
     let b64 = null;
+    let mime = "";
     for (const step of data.steps || []) {
       if (step.type === "model_output") {
         for (const item of step.content || []) {
           if (item.type === "audio" && item.data) {
             b64 = item.data;
+            mime = item.mime_type || item.mimeType || "";
           }
+        }
+      }
+    }
+    if (!b64 && Array.isArray(data.outputs)) {
+      for (const item of data.outputs) {
+        if (item.type === "audio" && item.data) {
+          b64 = item.data;
+          mime = item.mime_type || item.mimeType || "";
         }
       }
     }
@@ -456,6 +491,11 @@ export async function synthesizeTextSegment(text, voiceCfg, signal) {
       throw new Error("لم يرجع Gemini بيانات صوتية. تأكد من صلاحية المفتاح والنموذج.");
     }
     audioBuf = base64ToArrayBuffer(b64);
+    if (!looksLikeContainerAudio(audioBuf) && /l16|pcm/i.test(mime || "audio/l16")) {
+      const rateMatch = String(mime).match(/rate=(\d+)/i);
+      const rate = rateMatch ? parseInt(rateMatch[1], 10) : 24000;
+      audioBuf = wrapRawPcm16AsWav(audioBuf, rate, 1);
+    }
   } else if (provider === "azure") {
     const key = (voiceCfg.azureKey || "").trim();
     const region = (voiceCfg.azureRegion || "eastus").trim();
@@ -592,21 +632,89 @@ export async function prepareVoiceTracksForQuestions({
   return result;
 }
 
+let cachedSpeechVoices = [];
+let activeUtter = null;
+let speechTimer = null;
+
+if (typeof window !== "undefined" && "speechSynthesis" in window) {
+  const refreshVoices = () => {
+    try {
+      const list = window.speechSynthesis.getVoices();
+      if (list && list.length) cachedSpeechVoices = list;
+    } catch (_) {}
+  };
+  refreshVoices();
+  try {
+    window.speechSynthesis.addEventListener("voiceschanged", refreshVoices);
+  } catch (_) {
+    window.speechSynthesis.onvoiceschanged = refreshVoices;
+  }
+}
+
+export function stopBrowserPreview() {
+  if (speechTimer) {
+    clearTimeout(speechTimer);
+    speechTimer = null;
+  }
+  activeUtter = null;
+  if (typeof window !== "undefined" && "speechSynthesis" in window) {
+    try { window.speechSynthesis.cancel(); } catch (_) {}
+  }
+}
+
 /**
  * Instant offline browser speech preview (Web Speech API)
+ * Works reliably across Chrome (avoids cancel()+speak() race & paused queue), Safari, and Edge.
  */
 export function speakBrowserPreview(text, customPronunciation = DEFAULT_PRONUNCIATION_RULES) {
-  if (!("speechSynthesis" in window)) return false;
-  window.speechSynthesis.cancel();
-  const utter = new SpeechSynthesisUtterance(normalizeSpeechText(text, customPronunciation));
-  utter.lang = "ar-EG";
-  utter.rate = 0.98;
-  const voices = window.speechSynthesis.getVoices() || [];
-  const arVoice =
-    voices.find((v) => /ar[-_]EG/i.test(v.lang)) ||
-    voices.find((v) => /^ar/i.test(v.lang));
-  if (arVoice) utter.voice = arVoice;
-  window.speechSynthesis.speak(utter);
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) return false;
+  const spoken = normalizeSpeechText(text, customPronunciation);
+  if (!spoken) return false;
+
+  const synth = window.speechSynthesis;
+  const wasBusy = synth.speaking || synth.pending;
+  if (speechTimer) {
+    clearTimeout(speechTimer);
+    speechTimer = null;
+  }
+  if (wasBusy) {
+    try { synth.cancel(); } catch (_) {}
+  }
+
+  const doSpeak = () => {
+    speechTimer = null;
+    try {
+      if (synth.paused) synth.resume();
+    } catch (_) {}
+    const utter = new SpeechSynthesisUtterance(spoken);
+    utter.lang = "ar-EG";
+    utter.rate = 0.96;
+    utter.volume = 1.0;
+
+    const voices = (synth.getVoices && synth.getVoices().length)
+      ? synth.getVoices()
+      : cachedSpeechVoices;
+    const arVoice =
+      voices.find((v) => /ar[-_]EG/i.test(v.lang)) ||
+      voices.find((v) => /ar[-_]SA/i.test(v.lang)) ||
+      voices.find((v) => /^ar\b/i.test(v.lang)) ||
+      voices.find((v) => /^ar/i.test(v.lang));
+    if (arVoice) {
+      utter.voice = arVoice;
+      utter.lang = arVoice.lang || "ar-EG";
+    }
+    utter.onend = () => { if (activeUtter === utter) activeUtter = null; };
+    utter.onerror = () => { if (activeUtter === utter) activeUtter = null; };
+    activeUtter = utter; // Prevent Chrome GC mid-speech
+    synth.speak(utter);
+  };
+
+  // Avoid Chromium's bug where speak() on the same tick as cancel() gets silently dropped
+  if (wasBusy) {
+    speechTimer = setTimeout(doSpeak, 70);
+  } else {
+    doSpeak();
+  }
   return true;
 }
 

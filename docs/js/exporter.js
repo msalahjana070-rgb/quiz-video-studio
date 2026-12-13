@@ -2,7 +2,7 @@
 // Includes automatic MediaRecorder fallback and optional Playwright+FFmpeg Server API mode.
 
 import { Muxer, ArrayBufferTarget } from "../vendor/mp4-muxer.mjs";
-import { buildFullSoundtrack, SAMPLE_RATE } from "./audio.js";
+import { buildFullSoundtrack, getSharedAudioContext, SAMPLE_RATE } from "./audio.js";
 import {
   SIZE_DIMS,
   drawBumperFrame,
@@ -412,7 +412,7 @@ export function renderTimelineAt(ctx, timeline, tSec, { width, height, cfg, asse
 }
 
 /**
- * Probes browser WebCodecs + MediaRecorder support for MP4 encoding.
+ * Probes browser WebCodecs + MediaRecorder support for MP4 encoding with guaranteed compatible audio.
  */
 export async function detectBrowserCapabilities(width = 1280, height = 720) {
   const result = {
@@ -420,8 +420,14 @@ export async function detectBrowserCapabilities(width = 1280, height = 720) {
     videoCodec: null,
     audioCodec: null,
     audioMuxCodec: null,
+    audioSampleRate: SAMPLE_RATE,
+    audioBitrate: 128_000,
+    audioUseAacOption: false,
     canMediaRecorderMp4: false,
-    canMediaRecorderWebm: false
+    mediaRecorderMp4HasAac: false,
+    mediaRecorderMp4Mime: null,
+    canMediaRecorderWebm: false,
+    mediaRecorderWebmMime: null
   };
 
   if (typeof VideoEncoder !== "undefined" && typeof VideoFrame !== "undefined") {
@@ -450,19 +456,40 @@ export async function detectBrowserCapabilities(width = 1280, height = 720) {
     }
 
     if (result.videoCodec && typeof AudioEncoder !== "undefined" && typeof AudioData !== "undefined") {
-      // Prefer AAC-LC for 100% WhatsApp & YouTube compatibility
-      try {
-        const aacSup = await AudioEncoder.isConfigSupported({
-          codec: "mp4a.40.2",
-          sampleRate: SAMPLE_RATE,
-          numberOfChannels: 2,
-          bitrate: 128_000
-        });
-        if (aacSup && aacSup.supported) {
-          result.audioCodec = "mp4a.40.2";
-          result.audioMuxCodec = "aac";
-        }
-      } catch (_) {}
+      // Prefer AAC-LC (mp4a.40.2) for 100% WhatsApp, iOS, Android Gallery & YouTube audio compatibility.
+      // Probe 48000 Hz first (required by many Android MediaCodec / Windows / macOS hardware AAC encoders),
+      // then 44100 Hz, both with explicit raw AAC format and default format.
+      const aacCandidates = [
+        { sampleRate: 48000, bitrate: 128_000, aac: { format: "aac" } },
+        { sampleRate: 44100, bitrate: 128_000, aac: { format: "aac" } },
+        { sampleRate: 48000, bitrate: 128_000 },
+        { sampleRate: 44100, bitrate: 128_000 },
+        { sampleRate: 48000, bitrate: 96_000, aac: { format: "aac" } },
+        { sampleRate: 44100, bitrate: 96_000, aac: { format: "aac" } },
+        { sampleRate: 48000, bitrate: 96_000 },
+        { sampleRate: 44100, bitrate: 96_000 }
+      ];
+
+      for (const cand of aacCandidates) {
+        try {
+          const cfgProbe = {
+            codec: "mp4a.40.2",
+            sampleRate: cand.sampleRate,
+            numberOfChannels: 2,
+            bitrate: cand.bitrate
+          };
+          if (cand.aac) cfgProbe.aac = cand.aac;
+          const aacSup = await AudioEncoder.isConfigSupported(cfgProbe);
+          if (aacSup && aacSup.supported) {
+            result.audioCodec = "mp4a.40.2";
+            result.audioMuxCodec = "aac";
+            result.audioSampleRate = cand.sampleRate;
+            result.audioBitrate = cand.bitrate;
+            result.audioUseAacOption = !!cand.aac;
+            break;
+          }
+        } catch (_) {}
+      }
 
       // Fallback to Opus in MP4 if browser lacks AAC encoder (e.g. open-source Linux Chromium)
       if (!result.audioCodec) {
@@ -476,6 +503,8 @@ export async function detectBrowserCapabilities(width = 1280, height = 720) {
           if (opusSup && opusSup.supported) {
             result.audioCodec = "opus";
             result.audioMuxCodec = "opus";
+            result.audioSampleRate = 48000;
+            result.audioBitrate = 128_000;
           }
         } catch (_) {}
       }
@@ -484,14 +513,37 @@ export async function detectBrowserCapabilities(width = 1280, height = 720) {
     result.canWebCodecsMp4 = !!result.videoCodec;
   }
 
-  if (typeof MediaRecorder !== "undefined") {
-    result.canMediaRecorderMp4 =
-      MediaRecorder.isTypeSupported("video/mp4;codecs=avc1.42E01E,mp4a.40.2") ||
-      MediaRecorder.isTypeSupported("video/mp4");
-    result.canMediaRecorderWebm =
-      MediaRecorder.isTypeSupported("video/webm;codecs=vp9,opus") ||
-      MediaRecorder.isTypeSupported("video/webm;codecs=vp8,opus") ||
-      MediaRecorder.isTypeSupported("video/webm");
+  if (typeof MediaRecorder !== "undefined" && typeof MediaRecorder.isTypeSupported === "function") {
+    const mp4AacMimes = [
+      "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
+      "video/mp4;codecs=avc1.4d002a,mp4a.40.2",
+      "video/mp4;codecs=avc1,mp4a.40.2"
+    ];
+    for (const m of mp4AacMimes) {
+      if (MediaRecorder.isTypeSupported(m)) {
+        result.canMediaRecorderMp4 = true;
+        result.mediaRecorderMp4HasAac = true;
+        result.mediaRecorderMp4Mime = m;
+        break;
+      }
+    }
+    if (!result.canMediaRecorderMp4 && MediaRecorder.isTypeSupported("video/mp4")) {
+      result.canMediaRecorderMp4 = true;
+      result.mediaRecorderMp4Mime = "video/mp4";
+    }
+
+    const webmMimes = [
+      "video/webm;codecs=vp9,opus",
+      "video/webm;codecs=vp8,opus",
+      "video/webm"
+    ];
+    for (const m of webmMimes) {
+      if (MediaRecorder.isTypeSupported(m)) {
+        result.canMediaRecorderWebm = true;
+        result.mediaRecorderWebmMime = m;
+        break;
+      }
+    }
   }
 
   return result;
@@ -535,13 +587,32 @@ export async function exportVideoInBrowser({
   const qf = questions[0]?.num ?? 1;
   const ql = questions[questions.length - 1]?.num ?? questions.length;
 
-  if (!caps.canWebCodecsMp4) {
-    if (caps.canMediaRecorderMp4 || caps.canMediaRecorderWebm) {
+  const hasVoice = (timeline.voiceEvents?.length || 0) > 0;
+  const hasMusic =
+    Number(cfg.musicVol ?? 0.35) > 0.005 &&
+    (cfg.musicStyle !== "none" || (customMusicPcm && customMusicPcm.length > 0));
+  const hasSfx = Number(cfg.sfxVol ?? 0.65) > 0.005 && (timeline.sfxEvents?.length || 0) > 0;
+  const wantsAudio = hasMusic || hasSfx || hasVoice;
+
+  const canRecorderFallback = caps.canMediaRecorderMp4 || caps.canMediaRecorderWebm;
+
+  // Never silently drop audio! If audio is wanted and WebCodecs cannot encode audio at all,
+  // OR if WebCodecs only offers Opus while MediaRecorder supports native H.264+AAC MP4
+  // (required for WhatsApp/iOS/Android Gallery sound), route cleanly to MediaRecorder.
+  const shouldPreferRecorderForAudio =
+    wantsAudio &&
+    canRecorderFallback &&
+    (!caps.audioCodec || (caps.audioMuxCodec === "opus" && caps.mediaRecorderMp4HasAac));
+
+  if (!caps.canWebCodecsMp4 || shouldPreferRecorderForAudio) {
+    if (canRecorderFallback) {
       return exportViaMediaRecorder({
-        cfg, questions, assets, customMusicPcm, timeline, totalSec, width, height, qf, ql, caps, onProgress, signal
+        cfg, questions, assets, customMusicPcm, timeline, totalSec, width, height, qf, ql, caps, wantsAudio, onProgress, signal
       });
     }
-    throw new Error("المتصفح الحالي لا يدعم تصدير الفيديو المباشر. جرب Chrome أو Edge أو Safari الحديث.");
+    if (!caps.canWebCodecsMp4) {
+      throw new Error("المتصفح الحالي لا يدعم تصدير الفيديو المباشر. جرب Chrome أو Edge أو Safari الحديث.");
+    }
   }
 
   const basePct = voiceTracksMap && voiceTracksMap.size > 0 ? 28 : 5;
@@ -559,9 +630,8 @@ export async function exportVideoInBrowser({
   transB.width = width;
   transB.height = height;
 
-  const hasVoice = (timeline.voiceEvents?.length || 0) > 0;
-  const hasAudio = !!caps.audioCodec && (cfg.musicVol > 0.005 || cfg.sfxVol > 0.005 || hasVoice);
-  const audioSampleRate = caps.audioMuxCodec === "opus" ? 48000 : SAMPLE_RATE;
+  const hasAudio = !!caps.audioCodec && wantsAudio;
+  const audioSampleRate = caps.audioSampleRate || (caps.audioMuxCodec === "opus" ? 48000 : SAMPLE_RATE);
 
   const muxerOptions = {
     target: new ArrayBufferTarget(),
@@ -659,6 +729,7 @@ export async function exportVideoInBrowser({
   if (encoderErr) throw encoderErr;
 
   // 2. Synthesize & encode audio soundtrack (music + SFX + voiceover + auto-ducking)
+  let encodedAudioChunks = 0;
   if (hasAudio) {
     onProgress?.(90, hasVoice ? "جاري دمج التعليق الصوتي والموسيقى (Auto-Ducking)..." : "جاري توليد ودمج الموسيقى والمؤثرات الصوتية...");
     await new Promise((r) => setTimeout(r, 0));
@@ -679,55 +750,89 @@ export async function exportVideoInBrowser({
       pcmMono = resampleMono(pcmMono, SAMPLE_RATE, audioSampleRate);
     }
 
-    let audioErr = null;
-    const audioEncoder = new AudioEncoder({
-      output: (chunk, meta) => muxer.addAudioChunk(chunk, meta),
-      error: (e) => { audioErr = e; }
-    });
-
-    audioEncoder.configure({
-      codec: caps.audioCodec,
-      sampleRate: audioSampleRate,
-      numberOfChannels: 2,
-      bitrate: 128_000
-    });
-
-    const chunkFrames = 2048;
-    const totalSamples = Math.min(pcmMono.length, Math.ceil(totalSec * audioSampleRate));
-
-    for (let offset = 0; offset < totalSamples; offset += chunkFrames) {
-      if (signal?.aborted) {
-        try { audioEncoder.close(); } catch (_) {}
-        throw new DOMException("تم إلغاء التصدير", "AbortError");
-      }
-      if (audioErr) throw audioErr;
-
-      const count = Math.min(chunkFrames, totalSamples - offset);
-      const planar = new Float32Array(count * 2);
-      const slice = pcmMono.subarray(offset, offset + count);
-      planar.set(slice, 0);
-      planar.set(slice, count);
-
-      const audioData = new AudioData({
-        format: "f32-planar",
-        sampleRate: audioSampleRate,
-        numberOfChannels: 2,
-        numberOfFrames: count,
-        timestamp: Math.round((offset * 1_000_000) / audioSampleRate),
-        data: planar
+    try {
+      let audioErr = null;
+      const audioEncoder = new AudioEncoder({
+        output: (chunk, meta) => {
+          encodedAudioChunks++;
+          // Guard against WebCodecs implementations passing an empty/undefined description
+          // which would overwrite mp4-muxer's valid MPEG-4 AudioSpecificConfig (esds).
+          if (
+            caps.audioMuxCodec === "aac" &&
+            meta?.decoderConfig &&
+            !(meta.decoderConfig.description && meta.decoderConfig.description.byteLength > 0)
+          ) {
+            const cleanMeta = { ...meta, decoderConfig: { ...meta.decoderConfig } };
+            delete cleanMeta.decoderConfig.description;
+            muxer.addAudioChunk(chunk, cleanMeta);
+          } else {
+            muxer.addAudioChunk(chunk, meta);
+          }
+        },
+        error: (e) => { audioErr = e; }
       });
 
-      audioEncoder.encode(audioData);
-      audioData.close();
-
-      if (audioEncoder.encodeQueueSize > 16) {
-        await new Promise((r) => setTimeout(r, 4));
+      const encConfig = {
+        codec: caps.audioCodec,
+        sampleRate: audioSampleRate,
+        numberOfChannels: 2,
+        bitrate: caps.audioBitrate || 128_000
+      };
+      if (caps.audioUseAacOption) {
+        encConfig.aac = { format: "aac" };
       }
-    }
+      audioEncoder.configure(encConfig);
 
-    await audioEncoder.flush();
-    audioEncoder.close();
-    if (audioErr) throw audioErr;
+      const chunkFrames = caps.audioMuxCodec === "opus" ? 960 : 1024;
+      const totalSamples = Math.min(pcmMono.length, Math.ceil(totalSec * audioSampleRate));
+
+      for (let offset = 0; offset < totalSamples; offset += chunkFrames) {
+        if (signal?.aborted) {
+          try { audioEncoder.close(); } catch (_) {}
+          throw new DOMException("تم إلغاء التصدير", "AbortError");
+        }
+        if (audioErr) throw audioErr;
+
+        const count = Math.min(chunkFrames, totalSamples - offset);
+        const planar = new Float32Array(count * 2);
+        const slice = pcmMono.subarray(offset, offset + count);
+        planar.set(slice, 0);
+        planar.set(slice, count);
+
+        const audioData = new AudioData({
+          format: "f32-planar",
+          sampleRate: audioSampleRate,
+          numberOfChannels: 2,
+          numberOfFrames: count,
+          timestamp: Math.round((offset * 1_000_000) / audioSampleRate),
+          data: planar
+        });
+
+        audioEncoder.encode(audioData);
+        audioData.close();
+
+        if (audioEncoder.encodeQueueSize > 16) {
+          await new Promise((r) => setTimeout(r, 4));
+        }
+      }
+
+      await audioEncoder.flush();
+      audioEncoder.close();
+      if (audioErr) throw audioErr;
+      if (encodedAudioChunks === 0) {
+        throw new Error("لم ينتج محرك الصوت أي إطارات صوتية");
+      }
+    } catch (audioStageErr) {
+      if (audioStageErr?.name === "AbortError") throw audioStageErr;
+      // Hardware AudioEncoder failed at runtime — fall back to MediaRecorder so video still has sound!
+      if (canRecorderFallback) {
+        onProgress?.(20, "جاري إعادة التصدير عبر مسجّل المتصفح لضمان عمل الصوت...");
+        return exportViaMediaRecorder({
+          cfg, questions, assets, customMusicPcm, timeline, totalSec, width, height, qf, ql, caps, wantsAudio, onProgress, signal
+        });
+      }
+      throw audioStageErr;
+    }
   }
 
   onProgress?.(98, "جاري تغليف ملف MP4 القياسي (FastStart)...");
@@ -736,9 +841,10 @@ export async function exportVideoInBrowser({
   const { buffer } = muxer.target;
   const blob = new Blob([buffer], { type: "video/mp4" });
   const sizeMb = (blob.size / (1024 * 1024)).toFixed(2);
-  const codecsLabel = hasAudio
-    ? `H.264 + ${caps.audioMuxCodec.toUpperCase()} + FastStart`
-    : "H.264 + FastStart";
+  const actualHasAudio = hasAudio && encodedAudioChunks > 0;
+  const codecsLabel = actualHasAudio
+    ? `H.264 + ${caps.audioMuxCodec.toUpperCase()} (${Math.round(audioSampleRate / 1000)}kHz) + FastStart`
+    : "H.264 + FastStart (صامت)";
 
   const rawName = (cfg.outputFilename || "").trim().replace(/[^A-Za-z0-9_\-\u0600-\u06FF.]+/g, "_");
   const cleanFile = rawName
@@ -753,18 +859,21 @@ export async function exportVideoInBrowser({
     durationSec: totalSec,
     sizeMb,
     codecsLabel,
+    hasAudio: actualHasAudio,
+    audioCodec: actualHasAudio ? caps.audioMuxCodec : null,
     width,
     height
   };
 }
 
 /**
- * Fallback real-time exporter using MediaRecorder (for browsers lacking WebCodecs).
+ * Fallback real-time exporter using MediaRecorder (for browsers lacking WebCodecs or AAC AudioEncoder).
+ * Explicitly resumes AudioContext before starting so recorded audio is never silent.
  */
 async function exportViaMediaRecorder({
-  cfg, assets, customMusicPcm, timeline, totalSec, width, height, qf, ql, caps, onProgress, signal
+  cfg, assets, customMusicPcm, timeline, totalSec, width, height, qf, ql, caps, wantsAudio, onProgress, signal
 }) {
-  onProgress?.(5, "جاري التصدير عبر مسجّل المتصفح الاحتياطي...");
+  onProgress?.(5, "جاري التصدير عبر مسجّل المتصفح مع الصوت...");
 
   const canvas = document.createElement("canvas");
   canvas.width = width;
@@ -775,46 +884,67 @@ async function exportViaMediaRecorder({
   const transB = document.createElement("canvas");
   transB.width = width; transB.height = height;
 
-  const stream = canvas.captureStream(FPS);
-  const AudioCtx = window.AudioContext || window.webkitAudioContext;
-  let audioCtx = null;
-  const hasVoice = (timeline.voiceEvents?.length || 0) > 0;
+  // Draw initial frame before starting MediaRecorder so frame 0 is never black
+  renderTimelineAt(ctx, timeline, 0, {
+    width, height, cfg, assets, transA, transB
+  });
 
-  if (AudioCtx && (cfg.musicVol > 0.005 || cfg.sfxVol > 0.005 || hasVoice)) {
-    audioCtx = new AudioCtx({ sampleRate: SAMPLE_RATE });
-    const pcm = buildFullSoundtrack({
-      totalSec,
-      sfxEvents: timeline.sfxEvents,
-      voiceEvents: timeline.voiceEvents,
-      musicVol: Number(cfg.musicVol ?? 0.35),
-      sfxVol: Number(cfg.sfxVol ?? 0.65),
-      voiceVol: Number(cfg.voiceVol ?? 1.0),
-      autoDucking: cfg.autoDucking !== false,
-      musicStyle: cfg.musicStyle || "calm_piano",
-      customMusicPcm
-    });
-    const dest = audioCtx.createMediaStreamDestination();
-    const buf = audioCtx.createBuffer(2, pcm.length, SAMPLE_RATE);
-    buf.getChannelData(0).set(pcm);
-    buf.getChannelData(1).set(pcm);
-    const src = audioCtx.createBufferSource();
-    src.buffer = buf;
-    src.connect(dest);
-    dest.stream.getAudioTracks().forEach((tr) => stream.addTrack(tr));
-    src.start();
+  const stream = canvas.captureStream(FPS);
+  let audioCtx = null;
+  let ownsAudioCtx = false;
+  let audioSrc = null;
+  let audioAdded = false;
+
+  if (wantsAudio) {
+    const shared = getSharedAudioContext();
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    audioCtx = shared || (AudioCtx ? new AudioCtx() : null);
+    ownsAudioCtx = !shared && !!audioCtx;
+
+    if (audioCtx) {
+      // CRITICAL: Resume AudioContext before connecting/starting MediaStreamDestination,
+      // otherwise browsers record pure silence!
+      try {
+        if (audioCtx.state === "suspended") {
+          await audioCtx.resume();
+        }
+      } catch (_) {}
+
+      const pcm = buildFullSoundtrack({
+        totalSec,
+        sfxEvents: timeline.sfxEvents,
+        voiceEvents: timeline.voiceEvents,
+        musicVol: Number(cfg.musicVol ?? 0.35),
+        sfxVol: Number(cfg.sfxVol ?? 0.65),
+        voiceVol: Number(cfg.voiceVol ?? 1.0),
+        autoDucking: cfg.autoDucking !== false,
+        musicStyle: cfg.musicStyle || "calm_piano",
+        customMusicPcm
+      });
+
+      const dest = audioCtx.createMediaStreamDestination();
+      const buf = audioCtx.createBuffer(2, pcm.length, SAMPLE_RATE);
+      buf.getChannelData(0).set(pcm);
+      buf.getChannelData(1).set(pcm);
+      audioSrc = audioCtx.createBufferSource();
+      audioSrc.buffer = buf;
+      audioSrc.connect(dest);
+      dest.stream.getAudioTracks().forEach((tr) => stream.addTrack(tr));
+      audioAdded = dest.stream.getAudioTracks().length > 0;
+    }
   }
 
   const mimeType = caps.canMediaRecorderMp4
-    ? (MediaRecorder.isTypeSupported("video/mp4;codecs=avc1.42E01E,mp4a.40.2")
-      ? "video/mp4;codecs=avc1.42E01E,mp4a.40.2"
-      : "video/mp4")
-    : (MediaRecorder.isTypeSupported("video/webm;codecs=vp9,opus")
-      ? "video/webm;codecs=vp9,opus"
-      : "video/webm");
+    ? (caps.mediaRecorderMp4Mime || "video/mp4")
+    : (caps.mediaRecorderWebmMime || "video/webm");
 
   const ext = mimeType.includes("mp4") ? "mp4" : "webm";
   const chunks = [];
-  const rec = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 3_500_000 });
+  const recOpts = { videoBitsPerSecond: 3_500_000, audioBitsPerSecond: 128_000 };
+  if (mimeType && MediaRecorder.isTypeSupported(mimeType)) {
+    recOpts.mimeType = mimeType;
+  }
+  const rec = new MediaRecorder(stream, recOpts);
   rec.ondataavailable = (e) => { if (e.data && e.data.size > 0) chunks.push(e.data); };
 
   const donePromise = new Promise((resolve, reject) => {
@@ -822,13 +952,39 @@ async function exportViaMediaRecorder({
     rec.onerror = (e) => reject(e.error || new Error("MediaRecorder error"));
   });
 
+  const cleanupAudio = async () => {
+    if (audioSrc) {
+      try { audioSrc.stop(); } catch (_) {}
+      try { audioSrc.disconnect(); } catch (_) {}
+      audioSrc = null;
+    }
+    if (ownsAudioCtx && audioCtx) {
+      await audioCtx.close().catch(() => {});
+      audioCtx = null;
+    }
+  };
+
   rec.start(250);
+  if (audioSrc) {
+    try {
+      if (audioCtx && audioCtx.state === "suspended") await audioCtx.resume();
+      audioSrc.start(0);
+    } catch (_) {}
+  }
   const t0 = performance.now();
+
+  const waitNextFrame = () =>
+    new Promise((resolve) => {
+      let settled = false;
+      const done = () => { if (!settled) { settled = true; resolve(); } };
+      requestAnimationFrame(done);
+      setTimeout(done, 36);
+    });
 
   while (true) {
     if (signal?.aborted) {
-      rec.stop();
-      if (audioCtx) audioCtx.close().catch(() => {});
+      try { rec.stop(); } catch (_) {}
+      await cleanupAudio();
       throw new DOMException("تم إلغاء التصدير", "AbortError");
     }
     const elapsed = (performance.now() - t0) / 1000;
@@ -836,23 +992,35 @@ async function exportViaMediaRecorder({
       width, height, cfg, assets, transA, transB
     });
     const pct = Math.min(96, Math.round((elapsed / totalSec) * 96));
-    onProgress?.(pct, `جاري تسجيل الفيديو (${pct}%)...`);
+    onProgress?.(pct, `جاري تسجيل الفيديو والصوت (${pct}%)...`);
     if (elapsed >= totalSec) break;
-    await new Promise((r) => requestAnimationFrame(r));
+    await waitNextFrame();
   }
 
   rec.stop();
   await donePromise;
-  if (audioCtx) await audioCtx.close().catch(() => {});
+  await cleanupAudio();
 
-  const blob = new Blob(chunks, { type: mimeType });
+  const finalMime = rec.mimeType || mimeType;
+  const blob = new Blob(chunks, { type: finalMime });
+  const isAacMime = /mp4a|aac/i.test(finalMime);
+  const isOpusMime = /opus/i.test(finalMime);
+  const audioCodecName = audioAdded ? (isAacMime ? "aac" : isOpusMime ? "opus" : ext === "mp4" ? "aac" : "opus") : null;
+  const codecsLabel = !audioAdded
+    ? (ext === "mp4" ? "MP4 (صامت)" : "WebM (صامت)")
+    : ext === "mp4"
+      ? (isAacMime ? "H.264 + AAC (MP4)" : isOpusMime ? "MP4 + Opus" : "MP4 (صوت مدمج)")
+      : "WebM + Opus";
+
   return {
     blob,
-    mimeType,
+    mimeType: finalMime,
     filename: `quiz_q${qf}_to_${ql}.${ext}`,
     durationSec: totalSec,
     sizeMb: (blob.size / (1024 * 1024)).toFixed(2),
-    codecsLabel: ext === "mp4" ? "MP4 (MediaRecorder)" : "WebM (MediaRecorder)",
+    codecsLabel,
+    hasAudio: audioAdded,
+    audioCodec: audioCodecName,
     width,
     height
   };

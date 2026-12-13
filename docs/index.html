@@ -191,6 +191,11 @@
           <span id="playPreviewLabel">معاينة متحركة</span>
         </button>
 
+        <button type="button" class="btn btn-sm" id="btnQuickAudio" aria-label="اختبار الصوت والموسيقى الآن" title="اختبار الصوت والموسيقى">
+          <span aria-hidden="true">🔊</span>
+          <span class="btn-label-desktop" id="quickAudioLabel">اختبار الصوت</span>
+        </button>
+
         <div class="scrubber-wrap">
           <span class="scrubber-time" id="scrubCurTime">00:00</span>
           <input type="range" id="stageScrubber" min="0" max="100" step="0.5" value="100" aria-label="شريط تصفح زمن السؤال">
@@ -697,7 +702,10 @@
 
                 <!-- Sub-panel: Edge Neural -->
                 <div class="voice-subbox" id="panelVoiceEdge" hidden>
-                  <p class="ctrl-hint" id="edgeNativeHint">💡 داخل تطبيق الأندرويد (APK) يعمل Edge Neural مباشرة على هاتفك مجاناً بدون سيرفر أو API.</p>
+                  <p class="ctrl-hint" id="edgeNativeHint" hidden>✅ يعمل صوت Microsoft Edge Neural مباشرة من تطبيق الأندرويد مجاناً بالكامل بدون سيرفر أو API!</p>
+                  <p class="ctrl-hint" id="edgeServerNotice" hidden style="color:var(--warn-ink, #B45309);background:var(--warn-tint, rgba(245,158,11,0.12));padding:0.55rem 0.7rem;border-radius:var(--radius-sm);margin:0;">
+                    💡 <b>ملاحظة:</b> يعمل Edge Neural تلقائياً داخل تطبيق الأندرويد (APK) بدون سيرفر، أو عبر سيرفر Docker / Hugging Face Spaces أو سكربت Colab المجاني. للتعليق المباشر داخل المتصفح الآن، اختر «Gemini 3.8 TTS» أو «صوتك / MP3».
+                  </p>
                   <div class="grid-2">
                     <div class="field">
                       <label for="selEdgeVoice">الصوت العربي</label>
