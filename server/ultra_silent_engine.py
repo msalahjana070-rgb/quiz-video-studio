@@ -62,7 +62,9 @@ for _cls, _words in KW_GROUPS:
         _ALL_KWS.append(_w)
         _KW_TO_CLS[_w] = _cls
 _ALL_KWS.sort(key=len, reverse=True)
-KW_PAT = re.compile("|".join(re.escape(w) for w in _ALL_KWS))
+KW_PAT = re.compile(
+    r"(?<![\u0621-\u064A\u066E-\u06D3])(?:" + "|".join(re.escape(w) for w in _ALL_KWS) + r")(?![\u0621-\u064A\u066E-\u06D3])"
+)
 
 def highlight_ar_segment(seg: str) -> str:
     esc = html_lib.escape(seg)
@@ -626,16 +628,28 @@ def make_transition_frames(png_from: str, png_to: str, kind: str, work_dir: str,
 
 THEMES = {
     "navy_gold": {
-        "bg": "#0F172A", "bg2": "#142038", "accent": "#E6B84C", "text": "#F8FAFC",
-        "opt_bg": "#1E293B", "opt_border": "#334155", "correct_bg": "#2E7D4B",
+        "bg": "#0F172A", "bg2": "#162440", "accent": "#E6B84C", "text": "#F8FAFC",
+        "opt_bg": "#1E293B", "opt_border": "#334155", "correct_bg": "#1E7A48",
         "correct_border": "#5AD47A", "exp_bg": "#111B2E", "exp_border": "#334155",
         "muted": "#94A3B8", "badge_text": "#0F172A", "is_light": False
     },
     "emerald_lab": {
-        "bg": "#061E1C", "bg2": "#0B2E2B", "accent": "#34D399", "text": "#F0FDFA",
+        "bg": "#051B19", "bg2": "#0B2E2B", "accent": "#34D399", "text": "#F0FDFA",
         "opt_bg": "#0E3532", "opt_border": "#1D5E57", "correct_bg": "#059669",
         "correct_border": "#6EE7B7", "exp_bg": "#082724", "exp_border": "#1D5E57",
         "muted": "#99F6E4", "badge_text": "#04201C", "is_light": False
+    },
+    "cobalt_studio": {
+        "bg": "#0A1428", "bg2": "#102347", "accent": "#38BDF8", "text": "#F8FAFC",
+        "opt_bg": "#132442", "opt_border": "#25416E", "correct_bg": "#0D8A5A",
+        "correct_border": "#4ADE80", "exp_bg": "#0E1C36", "exp_border": "#25416E",
+        "muted": "#93C5FD", "badge_text": "#081426", "is_light": False
+    },
+    "chalkboard_pro": {
+        "bg": "#13201B", "bg2": "#1C2E27", "accent": "#F4C452", "text": "#F7FBF8",
+        "opt_bg": "#1C3029", "opt_border": "#2E4C41", "correct_bg": "#237A4B",
+        "correct_border": "#6EE7B7", "exp_bg": "#162620", "exp_border": "#2E4C41",
+        "muted": "#A7C4B8", "badge_text": "#112019", "is_light": False
     },
     "royal_purple": {
         "bg": "#140E26", "bg2": "#1F163A", "accent": "#C084FC", "text": "#FAF5FF",
@@ -644,13 +658,19 @@ THEMES = {
         "muted": "#C4B5FD", "badge_text": "#140E26", "is_light": False
     },
     "obsidian_gold": {
-        "bg": "#0B0D11", "bg2": "#141820", "accent": "#F59E0B", "text": "#F9FAFB",
+        "bg": "#0B0D11", "bg2": "#151922", "accent": "#F59E0B", "text": "#F9FAFB",
         "opt_bg": "#191E28", "opt_border": "#2E3646", "correct_bg": "#166534",
         "correct_border": "#4ADE80", "exp_bg": "#12161E", "exp_border": "#2E3646",
         "muted": "#9CA3AF", "badge_text": "#0B0D11", "is_light": False
     },
+    "warm_editorial": {
+        "bg": "#F7F4EE", "bg2": "#FFFDF9", "accent": "#0F766E", "text": "#14191F",
+        "opt_bg": "#FFFFFF", "opt_border": "#DCD5C7", "correct_bg": "#15803D",
+        "correct_border": "#22C55E", "exp_bg": "#FFFFFF", "exp_border": "#DCD5C7",
+        "muted": "#57606A", "badge_text": "#FFFFFF", "is_light": True
+    },
     "daylight_white": {
-        "bg": "#F4F7FB", "bg2": "#FFFFFF", "accent": "#D97706", "text": "#0F172A",
+        "bg": "#F1F5F9", "bg2": "#FFFFFF", "accent": "#D97706", "text": "#0F172A",
         "opt_bg": "#FFFFFF", "opt_border": "#CBD5E1", "correct_bg": "#15803D",
         "correct_border": "#22C55E", "exp_bg": "#FFFFFF", "exp_border": "#CBD5E1",
         "muted": "#475569", "badge_text": "#FFFFFF", "is_light": True
@@ -661,16 +681,16 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="UTF-8">
-<link href="https://fonts.googleapis.com/css2?family=Almarai:wght@700;800&family=Amiri:wght@700&family=Cairo:wght@600;700;800;900&family=Tajawal:wght@500;700;800;900&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Almarai:wght@700;800&family=Amiri:wght@700&family=Cairo:wght@600;700;800;900&family=IBM+Plex+Sans+Arabic:wght@500;600;700&family=Tajawal:wght@500;700;800;900&display=swap" rel="stylesheet">
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   :root {
-    --bg: #0F172A; --bg2: #142038; --accent: #E6B84C; --text: #F8FAFC;
-    --opt-bg: #1E293B; --opt-border: #334155; --correct-bg: #2E7D4B;
+    --bg: #0F172A; --bg2: #162440; --accent: #E6B84C; --text: #F8FAFC;
+    --opt-bg: #1E293B; --opt-border: #334155; --correct-bg: #1E7A48;
     --correct-border: #5AD47A; --exp-bg: #111B2E; --exp-border: #334155;
     --muted: #94A3B8; --badge-text: #0F172A;
     --font-family: 'Cairo', 'Noto Sans Arabic', sans-serif;
-    --q-size: 36px; --opt-size: 27px; --exp-size: 24px; --line-h: 1.55;
+    --q-size: 42px; --opt-size: 32px; --exp-size: 28px; --line-h: 1.44;
   }
   body {
     width: __WIDTH__px; height: __HEIGHT__px; overflow: hidden;
@@ -681,6 +701,11 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     position: relative;
   }
   .bg-pattern { position: absolute; inset: 0; pointer-events: none; opacity: 0; z-index: 0; }
+  body.pat-dots .bg-pattern {
+    opacity: 0.12;
+    background-image: radial-gradient(var(--accent) 2px, transparent 2px);
+    background-size: 48px 48px;
+  }
   body.pat-hex .bg-pattern {
     opacity: 0.08;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='104' viewBox='0 0 120 104'%3E%3Cpolygon points='60,4 114,32 114,72 60,100 6,72 6,32' fill='none' stroke='%23E6B84C' stroke-width='1.6'/%3E%3C/svg%3E");
@@ -996,10 +1021,16 @@ window.applyThemeAndStyle = function(st) {
   r.setProperty('--badge-text', st.colors.badge_text);
   r.setProperty('--font-family', `'${st.fontFamily}', 'Cairo', 'Noto Sans Arabic', sans-serif`);
   r.setProperty('--line-h', String(st.lineHeight || 1.55));
-  const scale = st.is1080 ? 1.35 : 1.0;
-  r.setProperty('--q-size', Math.round(st.qSize * scale) + 'px');
-  r.setProperty('--opt-size', Math.round(st.optSize * scale) + 'px');
-  r.setProperty('--exp-size', Math.round(st.expSize * scale) + 'px');
+  const scale = Math.min(window.innerWidth || 1280, window.innerHeight || 720) / 720;
+  window._studioScale = scale;
+  window._autoMaxText = st.autoMaxText !== false;
+  window._textScale = Math.max(0.72, Math.min(1.0, Number(st.textScale ?? 1.0)));
+  window._baseQSize = Math.round(st.qSize * scale);
+  window._baseOptSize = Math.round(st.optSize * scale);
+  window._baseExpSize = Math.round(st.expSize * scale);
+  r.setProperty('--q-size', window._baseQSize + 'px');
+  r.setProperty('--opt-size', window._baseOptSize + 'px');
+  r.setProperty('--exp-size', window._baseExpSize + 'px');
 
   let cls = 'pat-' + (st.pattern || 'none');
   if (st.isPortrait) cls += ' portrait';
@@ -1172,7 +1203,7 @@ window.renderState = function(st) {
     }
   }
 
-  // ضبط تلقائي ذكي لحجم خط الشرح والسؤال حتى لا يخرج أي نص خارج الشاشة أبداً
+  // ضبط تلقائي ذكي (Smart Max-Fit): يكبّر النصوص لأكبر حجم ممكن ويمنع تماماً أي خروج عن الشاشة
   (function autoFitContent() {
     const content = document.querySelector('.content');
     const stage = document.querySelector('.stage-area');
@@ -1180,8 +1211,14 @@ window.renderState = function(st) {
     const expEl = document.getElementById('expBox');
     const cardsEl = document.getElementById('expCardsWrap');
     const optsEl = document.getElementById('optList');
+    const r = document.documentElement.style;
+    const scale = window._studioScale || 1.0;
+    const textScale = window._textScale || 1.0;
+    const isPortrait = document.body.classList.contains('portrait');
+    const hasExpBox = !expEl.classList.contains('hidden');
+    const hasCards = cardsEl.style.display === 'flex';
+    const hasExp = hasExpBox || hasCards;
 
-    // إعادة تعيين أي تصغير سابق
     expEl.style.fontSize = '';
     expEl.style.lineHeight = '';
     expEl.style.padding = '';
@@ -1194,42 +1231,103 @@ window.renderState = function(st) {
 
     const isOverflowing = () => {
       if (content.scrollHeight > content.clientHeight + 2) return true;
+      if (content.scrollWidth > content.clientWidth + 2) return true;
       if (stage.scrollHeight > stage.clientHeight + 2) return true;
-      if (!expEl.classList.contains('hidden') && expEl.scrollHeight > expEl.clientHeight + 2) return true;
-      if (cardsEl.style.display === 'flex' && cardsEl.scrollHeight > cardsEl.clientHeight + 2) return true;
+      if (stage.scrollWidth > stage.clientWidth + 2) return true;
+      if (hasExpBox && (expEl.scrollHeight > expEl.clientHeight + 2 || expEl.scrollWidth > expEl.clientWidth + 2)) return true;
+      if (hasCards && (cardsEl.scrollHeight > cardsEl.clientHeight + 2 || cardsEl.scrollWidth > cardsEl.clientWidth + 2)) return true;
       return false;
     };
 
-    if (!isOverflowing()) return;
+    const setSizes = (qPx, oPx, ePx) => {
+      r.setProperty('--q-size', Math.round(qPx) + 'px');
+      r.setProperty('--opt-size', Math.round(oPx) + 'px');
+      r.setProperty('--exp-size', Math.round(ePx) + 'px');
+    };
 
-    // 1) تصغير تدريجي لخط الشرح (صندوق التعليل أو البطاقات)
-    const baseExpPx = parseFloat(getComputedStyle(expEl).fontSize) || 24;
-    for (let step = 1; step <= 14; step++) {
-      if (!isOverflowing()) return;
-      const ratio = Math.max(0.52, 1.0 - step * 0.045);
-      if (!expEl.classList.contains('hidden')) {
-        expEl.style.fontSize = Math.max(14, Math.round(baseExpPx * ratio)) + 'px';
-        expEl.style.lineHeight = ratio < 0.78 ? '1.38' : '1.48';
-        expEl.style.padding = ratio < 0.78 ? '10px 16px' : '12px 20px';
+    if (window._autoMaxText !== false) {
+      qTextEl.className = 'q-text';
+      const maxQ = Math.round((isPortrait ? 80 : (hasExp ? 66 : 74)) * scale * textScale);
+      const maxOpt = Math.round((isPortrait ? 56 : 52) * scale * textScale);
+      const maxExp = Math.round((isPortrait ? 64 : 58) * scale * textScale);
+      const minF = Math.round(13 * scale);
+      const clampVal = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+      let lo = 0.28, hi = 3.0;
+      let bestQ = minF, bestOpt = minF, bestExp = minF;
+      for (let it = 0; it < 14; it++) {
+        const mid = (lo + hi) / 2;
+        const tQ = clampVal(Math.round(38 * scale * mid), minF, maxQ);
+        const tO = clampVal(Math.round((liftMode ? 34 : 30) * scale * mid), minF, maxOpt);
+        const tE = clampVal(Math.round((liftMode ? 34 : 28) * scale * mid), minF, maxExp);
+        setSizes(tQ, tO, tE);
+        if (!isOverflowing()) {
+          bestQ = tQ; bestOpt = tO; bestExp = tE;
+          lo = mid;
+        } else {
+          hi = mid;
+        }
       }
-      if (cardsEl.style.display === 'flex') {
-        cardsEl.style.gap = '6px';
-        cardsEl.querySelectorAll('.exp-card').forEach(c => { c.style.padding = '8px 12px'; });
-        cardsEl.querySelectorAll('.exp-card-body').forEach(b => {
-          b.style.fontSize = Math.max(13, Math.round(baseExpPx * 0.85 * ratio)) + 'px';
-          b.style.lineHeight = '1.36';
-        });
+      setSizes(bestQ, bestOpt, bestExp);
+
+      // Independent boost for explanation box/cards into freed vertical space
+      if (hasExp && bestExp < maxExp) {
+        let eLo = bestExp, eHi = maxExp;
+        for (let it = 0; it < 9; it++) {
+          const mid = Math.round((eLo + eHi) / 2);
+          if (mid === eLo) break;
+          setSizes(bestQ, bestOpt, mid);
+          if (!isOverflowing()) { bestExp = mid; eLo = mid; }
+          else { eHi = mid; }
+        }
+        setSizes(bestQ, bestOpt, bestExp);
       }
+
+      // Independent boost for question if spare space remains
+      const qCap = Math.min(maxQ, Math.round((hasExp ? bestExp : bestOpt) * 1.45));
+      if (bestQ < qCap) {
+        let qLo = bestQ, qHi = qCap;
+        for (let it = 0; it < 8; it++) {
+          const mid = Math.round((qLo + qHi) / 2);
+          if (mid === qLo) break;
+          setSizes(mid, bestOpt, bestExp);
+          if (!isOverflowing()) { bestQ = mid; qLo = mid; }
+          else { qHi = mid; }
+        }
+        setSizes(bestQ, bestOpt, bestExp);
+      }
+    } else {
+      setSizes(window._baseQSize || 42, window._baseOptSize || 32, window._baseExpSize || 28);
     }
 
-    // 2) إذا كان السؤال نفسه طويلاً جداً، تصغير خفيف للسؤال والمسافات
-    const baseQPx = parseFloat(getComputedStyle(qTextEl).fontSize) || 34;
-    for (let step = 1; step <= 6; step++) {
-      if (!isOverflowing()) return;
-      const qRatio = Math.max(0.68, 1.0 - step * 0.055);
-      qTextEl.style.fontSize = Math.max(18, Math.round(baseQPx * qRatio)) + 'px';
-      qTextEl.style.marginBottom = '8px';
-      if (optsEl) optsEl.style.marginBottom = '8px';
+    // Final safety guard against extreme long texts
+    if (isOverflowing()) {
+      const baseExpPx = parseFloat(getComputedStyle(expEl).fontSize) || 24;
+      for (let step = 1; step <= 14; step++) {
+        if (!isOverflowing()) return;
+        const ratio = Math.max(0.48, 1.0 - step * 0.045);
+        if (hasExpBox) {
+          expEl.style.fontSize = Math.max(12, Math.round(baseExpPx * ratio)) + 'px';
+          expEl.style.lineHeight = ratio < 0.78 ? '1.34' : '1.42';
+          expEl.style.padding = ratio < 0.78 ? '9px 14px' : '11px 18px';
+        }
+        if (hasCards) {
+          cardsEl.style.gap = '6px';
+          cardsEl.querySelectorAll('.exp-card').forEach(c => { c.style.padding = '7px 11px'; });
+          cardsEl.querySelectorAll('.exp-card-body').forEach(b => {
+            b.style.fontSize = Math.max(12, Math.round(baseExpPx * 0.85 * ratio)) + 'px';
+            b.style.lineHeight = '1.34';
+          });
+        }
+      }
+      const baseQPx = parseFloat(getComputedStyle(qTextEl).fontSize) || 34;
+      for (let step = 1; step <= 8; step++) {
+        if (!isOverflowing()) return;
+        const qRatio = Math.max(0.58, 1.0 - step * 0.055);
+        qTextEl.style.fontSize = Math.max(14, Math.round(baseQPx * qRatio)) + 'px';
+        qTextEl.style.marginBottom = '6px';
+        if (optsEl) optsEl.style.marginBottom = '6px';
+      }
     }
   })();
 };
@@ -1267,10 +1365,12 @@ def _style_payload(cfg, width, height):
     return {
         "colors": _resolve_colors(cfg),
         "fontFamily": cfg.get("font_family", "Cairo"),
-        "qSize": int(cfg.get("q_size", 36)),
-        "optSize": int(cfg.get("opt_size", 27)),
-        "expSize": int(cfg.get("exp_size", 24)),
-        "lineHeight": float(cfg.get("line_height", 1.52)),
+        "qSize": int(cfg.get("q_size", 42)),
+        "optSize": int(cfg.get("opt_size", 32)),
+        "expSize": int(cfg.get("exp_size", 28)),
+        "autoMaxText": bool(cfg.get("auto_max_text", True)),
+        "textScale": float(cfg.get("text_scale", 1.0)),
+        "lineHeight": float(cfg.get("line_height", 1.46)),
         "isPortrait": height > width,
         "is1080": (width >= 1920 or height >= 1920),
         "pattern": cfg.get("pattern", "none"),

@@ -4,844 +4,1075 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="google" content="notranslate">
-  <meta name="description" content="استوديو فيديوهات الأسئلة التعليمية — حوّل أسئلة الاختيار من متعدد إلى فيديوهات MP4 احترافية بالتعليق الصوتي الطبيعي والموسيقى جاهزة لواتساب ويوتيوب مجاناً.">
-  <title>استوديو فيديوهات الأسئلة التعليمية — MP4 حقيقي للجميع</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23E6B84C'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' font-size='36'%3E%E2%9A%97%EF%B8%8F%3C/text%3E%3C/svg%3E">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      var _cs = localStorage.getItem("studio-color-scheme");
+      if (_cs === "light" || _cs === "dark") {
+        document.querySelector('meta[name="color-scheme"]').content = _cs;
+      }
+    } catch (_) {}
+  </script>
+  <meta name="description" content="استوديو الأسئلة الذكي — حوّل أسئلة الاختيار من متعدد إلى فيديوهات MP4 احترافية بأكبر حجم خط واضح تلقائياً مع تعليق صوتي وموسيقى مجاناً.">
+  <title>استوديو الأسئلة الذكي — صانع فيديوهات الأسئلة التعليمية MP4</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230F766E'/%3E%3Cpolygon points='25,19 48,32 25,45' fill='%23FFFFFF'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Almarai:wght@700;800&family=Amiri:wght@700&family=Cairo:wght@500;600;700;800;900&family=Tajawal:wght@500;700;800;900&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Almarai:wght@700;800&family=Amiri:wght@700&family=Cairo:wght@600;700;800;900&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Tajawal:wght@500;700;800;900&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <div class="app-shell">
-    <!-- App Header -->
-    <header class="app-header">
-      <div class="brand">
-        <div class="brand-icon" aria-hidden="true">⚗️</div>
-        <div>
-          <h1>استوديو فيديوهات الأسئلة التعليمية</h1>
-          <p>حوّل أسئلة الاختيار من متعدد إلى فيديو MP4 حقيقي بالتعليق الصوتي والموسيقى — مجاناً للجميع</p>
+  <a href="#studioMain" class="skip-link visually-hidden">تخطي إلى مساحة العمل</a>
+
+  <!-- ====================================================================== -->
+  <!-- 1. SLIM STUDIO TOPBAR                                                  -->
+  <!-- ====================================================================== -->
+  <header class="studio-topbar">
+    <div class="topbar-brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none"></polygon>
+        </svg>
+      </div>
+      <div class="brand-text">
+        <h1>استوديو الأسئلة الذكي</h1>
+        <div class="brand-sub">
+          <span class="engine-dot" aria-hidden="true"></span>
+          <span id="engineBadge">MP4 مباشر من المتصفح</span>
         </div>
       </div>
-      <div class="header-meta">
-        <span class="engine-badge" id="engineBadge">⚡ محرك المتصفح السريع</span>
-        <span class="status-pill" id="statusPill" role="status" aria-live="polite">جاهز</span>
-      </div>
-    </header>
+    </div>
 
-    <!-- Interface Mode Switcher (Separate Easy Mode vs Intact Main Pro Mode) -->
-    <nav class="mode-switcher-bar" aria-label="اختيار واجهة الاستوديو">
-      <div class="mode-tabs" role="tablist">
-        <button type="button" class="mode-tab active" id="tabModePro" data-ui-mode="pro" role="tab" aria-selected="true">
-          🎛️ الواجهة الرئيسية (الاحترافية)
+    <div class="topbar-metrics" aria-label="ملخص المشروع الحالي">
+      <span><strong id="topQCount">10</strong> أسئلة</span>
+      <span class="metric-sep" aria-hidden="true">•</span>
+      <span id="topDuration" dir="ltr" style="unicode-bidi:isolate"><strong>00:00</strong></span>
+      <span class="metric-sep" aria-hidden="true">•</span>
+      <span id="topSizeBadge" dir="ltr" style="unicode-bidi:isolate">1280×720</span>
+    </div>
+
+    <div class="topbar-actions">
+      <button type="button" class="btn btn-ghost btn-icon theme-toggle" id="btnThemeToggle" aria-label="تبديل مظهر الاستوديو (فاتح / داكن)">
+        <span class="icon-sun" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+        </span>
+        <span class="icon-moon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
+          </svg>
+        </span>
+      </button>
+
+      <button type="button" class="btn btn-ghost btn-icon" id="btnMoreMenu" popovertarget="studioMoreMenu" aria-haspopup="menu" aria-expanded="false" aria-label="المزيد من الخيارات والإعدادات">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="5" r="1.5" fill="currentColor"></circle>
+          <circle cx="12" cy="12" r="1.5" fill="currentColor"></circle>
+          <circle cx="12" cy="19" r="1.5" fill="currentColor"></circle>
+        </svg>
+      </button>
+      <div id="studioMoreMenu" class="studio-menu-popover" popover="auto">
+        <div class="studio-menu-list" role="menu" aria-labelledby="btnMoreMenu">
+          <button type="button" role="menuitem" id="btnSaveSettings">
+            <span>💾</span><span>حفظ إعداداتي الآن</span>
+          </button>
+          <button type="button" role="menuitem" id="btnExportPreset">
+            <span>📤</span><span>تصدير الإعدادات (JSON)</span>
+          </button>
+          <label role="menuitem" tabindex="0">
+            <span>📥</span><span>استيراد إعدادات (JSON)</span>
+            <input type="file" id="inImportPreset" accept=".json" style="display:none;">
+          </label>
+          <hr aria-hidden="true">
+          <button type="button" role="menuitem" id="btnOpenGuide">
+            <span>📖</span><span>دليل التنسيق والاختصارات</span>
+          </button>
+          <button type="button" role="menuitem" id="btnResetSettings" class="menu-danger">
+            <span>🔄</span><span>استعادة الإعدادات الافتراضية</span>
+          </button>
+        </div>
+      </div>
+
+      <button type="button" class="btn btn-primary" id="btnTopExport">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+          <polyline points="7 10 12 15 17 10"></polyline>
+          <line x1="12" y1="15" x2="12" y2="3"></line>
+        </svg>
+        <span>تصدير MP4</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- ====================================================================== -->
+  <!-- 2. SPLIT STUDIO WORKSPACE                                              -->
+  <!-- ====================================================================== -->
+  <main id="studioMain" class="studio-workspace">
+
+    <!-- LEFT/CENTER: LIVE CINEMA THEATER STAGE -->
+    <section class="theater-pane" id="theaterPane" aria-label="شاشة المعاينة الحية للفيديو">
+      <!-- Stage Header: Scene Switcher + Phase Inspector + Quick Actions -->
+      <div class="theater-header">
+        <div class="segmented-control" role="tablist" aria-label="اختر المشهد للمعاينة">
+          <button type="button" class="seg-btn active" data-scene="question" role="tab" aria-selected="true">السؤال</button>
+          <button type="button" class="seg-btn" data-scene="intro" role="tab" aria-selected="false">المقدمة</button>
+          <button type="button" class="seg-btn" data-scene="outro" role="tab" aria-selected="false">الختام</button>
+        </div>
+
+        <div class="phase-strip" id="phaseStrip" role="group" aria-label="معاينة لحظة محددة في السؤال">
+          <button type="button" class="phase-pill" data-phase="q_only">1. السؤال</button>
+          <button type="button" class="phase-pill" data-phase="opts">2. الاختيارات</button>
+          <button type="button" class="phase-pill" data-phase="timer">3. العدّاد</button>
+          <button type="button" class="phase-pill" data-phase="reveal">4. كشف الإجابة</button>
+          <button type="button" class="phase-pill active" data-phase="final">5. الشرح النهائي</button>
+        </div>
+
+        <div class="theater-tools">
+          <button type="button" class="btn btn-sm" id="btnSavePng" aria-label="حفظ الإطار الحالي كصورة PNG">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"></rect><circle cx="12" cy="12" r="3"></circle></svg>
+            <span class="btn-label-desktop">صورة PNG</span>
+          </button>
+          <button type="button" class="btn btn-sm" id="btnFullscreen" aria-label="عرض المعاينة بملء الشاشة">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="15 3 21 3 21 9"></polyline><polyline points="9 21 3 21 3 15"></polyline><line x1="21" y1="3" x2="14" y2="10"></line><line x1="3" y1="21" x2="10" y2="14"></line></svg>
+            <span class="btn-label-desktop">تكبير</span>
+          </button>
+          <button type="button" class="btn btn-sm" id="btnPinStage" aria-pressed="false">📌 تثبيت</button>
+        </div>
+      </div>
+
+      <!-- Dark Cinema Monitor Frame -->
+      <div class="monitor-viewport">
+        <canvas id="previewCanvas" width="1280" height="720" aria-label="معاينة حية مطابقة لإطار الفيديو"></canvas>
+        <div class="monitor-meta-row">
+          <div class="telemetry-badge" id="maxFitReadout">
+            <span>✨ تكبير ذكي تلقائي — أقصى خط واضح داخل الشاشة</span>
+          </div>
+          <div class="telemetry-dims" id="canvasDimsReadout">1280 × 720 (16:9)</div>
+        </div>
+      </div>
+
+      <!-- Inline Export Progress & Completed Video Card -->
+      <div class="export-stage-card" id="exportStageCard" hidden>
+        <div id="exportProgressView" hidden>
+          <div class="export-prog-head">
+            <div class="export-prog-title" id="progText">جاري تجهيز الفيديو...</div>
+            <button type="button" class="btn btn-danger btn-sm" id="btnCancelExport">إلغاء</button>
+          </div>
+          <progress class="studio-progress" id="progBar" max="100" value="0" aria-label="تقدم تصدير الفيديو"></progress>
+        </div>
+
+        <div id="exportResultView" class="result-video-wrap" hidden>
+          <video id="resVideo" controls playsinline></video>
+          <div class="result-meta-bar" id="resMeta"></div>
+          <div class="result-actions-row">
+            <a class="btn btn-primary btn-lg" id="resDownload" href="#" download>⬇️ تحميل الفيديو MP4</a>
+            <button type="button" class="btn btn-lg" id="btnShareVideo" hidden>📤 مشاركة</button>
+            <button type="button" class="btn btn-ghost" id="btnCloseResult">إغلاق</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Playback Transport & Interactive Scrubber -->
+      <div class="transport-bar">
+        <button type="button" class="btn btn-primary btn-sm" id="btnPlayPreview">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
+          <span id="playPreviewLabel">معاينة متحركة</span>
         </button>
-        <button type="button" class="mode-tab" id="tabModeEasy" data-ui-mode="easy" role="tab" aria-selected="false">
-          ⚡ الواجهة السهلة (السريعة والخط الأكبر)
+
+        <div class="scrubber-wrap">
+          <span class="scrubber-time" id="scrubCurTime">00:00</span>
+          <input type="range" id="stageScrubber" min="0" max="100" step="0.5" value="100" aria-label="شريط تصفح زمن السؤال">
+          <span class="scrubber-time" id="scrubTotalTime">00:12</span>
+        </div>
+      </div>
+
+      <!-- Question Filmstrip Deck -->
+      <div class="filmstrip-bar" aria-label="التنقل بين الأسئلة">
+        <button type="button" class="btn btn-sm" id="btnPrevQ" aria-label="السؤال السابق">السابق</button>
+        <div class="filmstrip-track" id="filmstripTrack" role="list"></div>
+        <button type="button" class="btn btn-sm" id="btnNextQ" aria-label="السؤال التالي">التالي</button>
+        <button type="button" class="btn btn-sm btn-ok" id="btnQuickAddQ" title="إضافة سؤال جديد">+ سؤال</button>
+      </div>
+    </section>
+
+    <!-- RIGHT/SIDEBAR: DOCKED 5-TAB STUDIO INSPECTOR -->
+    <aside class="inspector-pane" aria-label="أدوات وإعدادات الاستوديو">
+      <div class="inspector-tabs" role="tablist" aria-label="أقسام الإعدادات">
+        <button type="button" class="inspector-tab" id="tabQuestions" role="tab" aria-selected="true" data-panel="panelQuestions">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>
+          <span>الأسئلة</span>
+          <span class="tab-count-pill" id="tabBadgeQ">10</span>
+        </button>
+        <button type="button" class="inspector-tab" id="tabDesign" role="tab" aria-selected="false" data-panel="panelDesign">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="13.5" cy="6.5" r="2.5"></circle><circle cx="17.5" cy="10.5" r="2.5"></circle><circle cx="8.5" cy="7.5" r="2.5"></circle><circle cx="6.5" cy="12.5" r="2.5"></circle><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.9 0 1.6-.7 1.6-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6H16c3.3 0 6-2.7 6-6 0-4.9-4.5-8.6-10-8.6Z"></path></svg>
+          <span>التصميم</span>
+        </button>
+        <button type="button" class="inspector-tab" id="tabAudio" role="tab" aria-selected="false" data-panel="panelAudio">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="22"></line></svg>
+          <span>الصوت</span>
+        </button>
+        <button type="button" class="inspector-tab" id="tabBrand" role="tab" aria-selected="false" data-panel="panelBrand">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"></path><line x1="7" y1="7" x2="7.01" y2="7"></line></svg>
+          <span>الهوية</span>
+        </button>
+        <button type="button" class="inspector-tab" id="tabExport" role="tab" aria-selected="false" data-panel="panelExport">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg>
+          <span>التصدير</span>
         </button>
       </div>
-      <div class="mode-hint" id="modeHint">تحكم كامل في كل تفصيلة من الخطوط والألوان والتوقيت والصوت</div>
-    </nav>
 
-    <main class="workbench">
-      <!-- Stage Column (Sticky on Desktop, Pinnable on Mobile — Shared by Both Modes!) -->
-      <section class="stage-column" aria-label="شاشة المعاينة والتصدير">
-        <div class="stage-shell" id="stageShell">
-          <div class="stage-head-bar">
-            <div class="scene-tabs" role="tablist" aria-label="معاينة المشهد">
-              <button type="button" class="scene-tab active" data-scene="question" role="tab" aria-selected="true">السؤال</button>
-              <button type="button" class="scene-tab" data-scene="intro" role="tab" aria-selected="false">المقدمة</button>
-              <button type="button" class="scene-tab" data-scene="outro" role="tab" aria-selected="false">الختام</button>
-            </div>
-            <div class="est-duration" id="estDuration">⏱️ المدة المتوقعة: <b>00:00</b></div>
-          </div>
-
-          <div class="stage-canvas-wrap">
-            <canvas id="previewCanvas" width="1280" height="720" aria-label="معاينة حية لإطار الفيديو"></canvas>
-          </div>
-
-          <div class="stage-controls">
-            <button type="button" class="btn btn-gold" id="btnExport">🎬 إنتاج وحفظ فيديو MP4 جاهز لواتساب الآن</button>
-            <button type="button" class="btn btn-dark btn-sm" id="btnPrevQ">⏮ السابق</button>
-            <button type="button" class="btn btn-dark btn-sm" id="btnNextQ">التالي ⏭</button>
-            <button type="button" class="btn btn-blue btn-sm" id="btnPlayPreview">▶️ معاينة متحركة</button>
-            <button type="button" class="btn btn-dark btn-sm" id="btnSavePng">📸 صورة PNG</button>
-            <button type="button" class="btn btn-dark btn-sm" id="btnPin">📌 تثبيت الشاشة</button>
-          </div>
-
-          <div class="progress-box" id="progressBox" role="status" aria-live="polite">
-            <div class="prog-head">
-              <div class="prog-text" id="progText">⏳ جاري تجهيز الفيديو...</div>
-              <button type="button" class="btn btn-danger btn-sm" id="btnCancelExport">✕ إلغاء</button>
-            </div>
-            <div class="prog-bar-bg"><div class="prog-bar-fg" id="progBar"></div></div>
-          </div>
-
-          <div class="result-box" id="resultBox">
-            <video id="resVideo" controls playsinline></video>
-            <div class="result-meta" id="resMeta"></div>
-            <div class="result-actions">
-              <a class="dl-link" id="resDownload" href="#" download>⬇️ تحميل الفيديو MP4 على الجهاز</a>
-              <button type="button" class="btn btn-dark" id="btnShareVideo" style="display:none;">📤 مشاركة</button>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- Controls Column -->
-      <section class="controls-column" aria-label="إعدادات الاستوديو">
-
-        <!-- ========================================================== -->
-        <!-- EASY MODE WORKSPACE (Clean 3-Step Flow + Fixed Max-Size Text) -->
-        <!-- ========================================================== -->
-        <div id="easyWorkspace" style="display:none;">
-          <div class="easy-banner">
-            <div>
-              <div class="easy-banner-title">⚡ الوضع السهل — أكبر خط واضح وإعدادات احترافية ثابتة</div>
-              <div class="easy-banner-sub">خطوط كبيرة تلقائياً (46/34/30) مع ضبط ذكي لملء الشاشة بدون قصّ النص</div>
-            </div>
-            <button type="button" class="btn btn-dark btn-sm" id="btnEasyGoPro" style="flex:0 0 auto;">🎛️ تخصيص متقدم</button>
-          </div>
-
-          <!-- Easy Step 1: Questions -->
-          <div class="easy-step-card">
-            <div class="easy-step-head">
-              <div class="easy-step-title"><span class="step-num">1</span> أضف أسئلتك</div>
-              <span class="acc-badge" id="easyBadgeQ">10 أسئلة</span>
-            </div>
-
-            <div class="grid-3">
-              <button type="button" class="btn btn-dark btn-sm" id="easyLoadM2">📘 نموذج كيمياء (10)</button>
-              <button type="button" class="btn btn-dark btn-sm" id="easyLoadElec">⚡ كيمياء كهربية</button>
-              <button type="button" class="btn btn-dark btn-sm" id="easyLoadGeneral">🌍 مثال عام</button>
-            </div>
-
-            <div class="grid-2 field">
-              <label class="file-btn">📄 رفع ملف أسئلة (.txt)<input type="file" id="easyTxtFile" accept=".txt"></label>
-              <label class="file-btn">🖼️ صور الأسئلة (9.png)<input type="file" id="easyDiagFiles" accept="image/*" multiple></label>
-            </div>
-
-            <div class="field">
-              <span class="field-label">🧪 شريط رموز علمية سريع (اضغط للإدراج فوراً)</span>
-              <div class="symbol-bar" id="easySymbolBar">
-                <button type="button" class="sym-btn" data-sym="→">→</button>
-                <button type="button" class="sym-btn" data-sym="⇌">⇌</button>
-                <button type="button" class="sym-btn" data-sym="₂">₂</button>
-                <button type="button" class="sym-btn" data-sym="₃">₃</button>
-                <button type="button" class="sym-btn" data-sym="₄">₄</button>
-                <button type="button" class="sym-btn" data-sym="²⁺">²⁺</button>
-                <button type="button" class="sym-btn" data-sym="³⁺">³⁺</button>
-                <button type="button" class="sym-btn" data-sym="⁻">⁻</button>
-                <button type="button" class="sym-btn" data-sym="Δ">Δ</button>
-                <button type="button" class="sym-btn" data-sym="√">√</button>
-                <button type="button" class="sym-btn" data-sym="π">π</button>
-                <button type="button" class="sym-btn" data-sym="°">°</button>
-              </div>
-              <textarea id="easyQuestions" rows="6" placeholder="الصق أسئلتك هنا..."></textarea>
-            </div>
-
-            <div class="grid-2 field">
-              <div>
-                <label class="field-label" for="easyQFrom">من سؤال رقم</label>
-                <input type="number" id="easyQFrom" value="1" min="1">
-              </div>
-              <div>
-                <label class="field-label" for="easyQTo">إلى سؤال رقم</label>
-                <input type="number" id="easyQTo" value="10" min="1">
-              </div>
-            </div>
-          </div>
-
-          <!-- Easy Step 2: Format, Theme & Teacher Identity -->
-          <div class="easy-step-card">
-            <div class="easy-step-head">
-              <div class="easy-step-title"><span class="step-num">2</span> اختر المقاس والألوان واسمك</div>
-            </div>
-
-            <div class="field" style="margin-top:0;">
-              <span class="field-label">📐 مقاس الفيديو</span>
-              <div class="easy-format-grid" id="easyFormatGrid">
-                <button type="button" class="easy-card-btn active" data-size="1280x720">
-                  <span class="ico">📺</span>
-                  <span>يوتيوب عريض</span>
-                  <small>16:9 HD</small>
-                </button>
-                <button type="button" class="easy-card-btn" data-size="720x1280">
-                  <span class="ico">📱</span>
-                  <span>ريلز / تيك توك</span>
-                  <small>9:16 عمودي</small>
-                </button>
-                <button type="button" class="easy-card-btn" data-size="1080x1080">
-                  <span class="ico">🟦</span>
-                  <span>مربع للسوشيال</span>
-                  <small>1:1 مربع</small>
-                </button>
-              </div>
-            </div>
-
-            <div class="field">
-              <span class="field-label">🎨 ألوان العرض</span>
-              <div class="swatches" id="easyThemeSwatches">
-                <button type="button" class="swatch active" data-val="navy_gold" style="background:#0F172A;color:#F8FAFC;"><span class="swatch-dot" style="background:#E6B84C"></span>كحلي ذهبي</button>
-                <button type="button" class="swatch" data-val="emerald_lab" style="background:#061E1C;color:#F0FDFA;"><span class="swatch-dot" style="background:#34D399"></span>زمردي علمي</button>
-                <button type="button" class="swatch" data-val="royal_purple" style="background:#140E26;color:#FAF5FF;"><span class="swatch-dot" style="background:#C084FC"></span>بنفسجي ملكي</button>
-                <button type="button" class="swatch" data-val="obsidian_gold" style="background:#0B0D11;color:#F9FAFB;"><span class="swatch-dot" style="background:#F59E0B"></span>أسود فحمي</button>
-                <button type="button" class="swatch" data-val="daylight_white" style="background:#F4F7FB;color:#0F172A;"><span class="swatch-dot" style="background:#D97706"></span>أبيض نهاري</button>
-              </div>
-            </div>
-
-            <div class="field">
-              <span class="field-label">📋 شكل عرض الشرح</span>
-              <div class="chips" id="easyExpChips">
-                <button type="button" class="chip active" data-val="box">📝 شرح موحّد كبير</button>
-                <button type="button" class="chip" data-val="cards">🗂️ 3 بطاقات منظمة</button>
-              </div>
-            </div>
-
-            <div class="grid-2 field">
-              <div>
-                <label class="field-label" for="easyTopTitle">🏷️ عنوان الدرس</label>
-                <input type="text" id="easyTopTitle" placeholder="مثال: مراجعة ليلة الامتحان">
-              </div>
-              <div>
-                <label class="field-label" for="easyTeacherName">✍️ اسم المعلم / القناة</label>
-                <input type="text" id="easyTeacherName" placeholder="مثال: أ/ أحمد علي">
-              </div>
-            </div>
-
-            <div class="grid-2 field" style="align-items:center;">
-              <label class="toggle-row" style="margin-top:0;">
-                <span>🎬 إضافة مقدمة وختام</span>
-                <input type="checkbox" id="easyIntroOutro">
-              </label>
-              <label class="file-btn">🖼️ رفع لوجو القناة (اختياري)<input type="file" id="easyLogoFile" accept="image/*"></label>
-            </div>
-          </div>
-
-          <!-- Easy Step 3: Free Voiceover & Music (Hosts the Shared Voice Panel!) -->
-          <div class="easy-step-card">
-            <div class="easy-step-head">
-              <div class="easy-step-title"><span class="step-num">3</span> الصوت الطبيعي والموسيقى (مجاني 100%)</div>
-              <span class="acc-badge" id="easyBadgeVoice">صامت</span>
-            </div>
-
-            <div class="field" style="margin-top:0;">
-              <span class="field-label">🎵 الموسيقى الخلفية</span>
-              <div class="chips" id="easyMusicChips">
-                <button type="button" class="chip active" data-val="calm_piano">🎹 بيانو هادئ</button>
-                <button type="button" class="chip" data-val="focus_pulse">✨ تركيز علمي</button>
-                <button type="button" class="chip" data-val="study_lofi">🎧 لو-فاي</button>
-                <button type="button" class="chip" data-val="none">🔇 بدون موسيقى</button>
-              </div>
-            </div>
-
-            <!-- Shared Voice Panel gets mounted here when Easy Mode is active -->
-            <div id="easyVoiceSlot" style="margin-top:12px;"></div>
-          </div>
-        </div>
-
-        <!-- ========================================================== -->
-        <!-- MAIN PRO WORKSPACE (100% Preserved + New Section 6 Voiceover) -->
-        <!-- ========================================================== -->
-        <div id="proWorkspace">
-          <div class="toolbar">
-            <button type="button" class="btn btn-dark btn-sm" id="btnToggleAll" aria-expanded="false">📂 فتح الكل</button>
-            <button type="button" class="btn btn-green btn-sm" id="btnSaveSettings" style="flex:1;">💾 حفظ إعداداتي</button>
-            <button type="button" class="btn btn-dark btn-sm" id="btnExportPreset" title="تصدير الإعدادات كملف JSON">📤 تصدير</button>
-            <label class="btn btn-dark btn-sm" style="margin:0;cursor:pointer;" title="استيراد ملف إعدادات JSON">
-              📥 استيراد
-              <input type="file" id="inImportPreset" accept=".json" style="display:none;">
-            </label>
-            <button type="button" class="btn btn-dark btn-sm" id="btnResetSettings">🔄 افتراضي</button>
-          </div>
-
-          <div class="accordion-group" id="studioAccordion">
-            <!-- 1. Questions & Samples -->
-            <details class="acc" id="acc1" open>
-              <summary>
-                <span class="acc-summary-label">📂 1. الأسئلة والنماذج الجاهزة <span class="acc-badge" id="badgeQ">10 أسئلة</span></span>
-                <svg class="acc-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
-              </summary>
-              <div class="acc-body">
-                <div class="grid-3 field">
-                  <button type="button" class="btn btn-dark btn-sm" id="btnLoadM2">📘 نموذج كيمياء (10 أسئلة)</button>
-                  <button type="button" class="btn btn-dark btn-sm" id="btnLoadElec">⚡ مثال كيمياء كهربية</button>
-                  <button type="button" class="btn btn-dark btn-sm" id="btnLoadGeneral">🌍 مثال عام (فيزياء وأحياء)</button>
-                </div>
-
-                <div class="grid-2 field">
-                  <label class="file-btn">📄 رفع ملف أسئلة (.txt)<input type="file" id="inTxtFile" accept=".txt"></label>
-                  <label class="file-btn">🖼️ صور رسومات (مثل 9.png)<input type="file" id="inDiagFiles" accept="image/*" multiple></label>
-                </div>
-                <div class="file-info-row">
-                  <div class="file-name" id="diagInfo"></div>
-                  <button type="button" class="clear-link" id="btnClearDiag">✕ مسح الصور</button>
-                </div>
-
-                <div class="field">
-                  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;">
-                    <label class="field-label" for="inQuestions" style="margin:0;">📝 نص الأسئلة (يمكنك لصق 10 أو 50 أو 100+ سؤال)</label>
-                    <button type="button" class="btn btn-dark btn-sm" id="btnCopyTemplate" style="flex:0 0 auto;padding:4px 9px;font-size:11px;">📋 نسخ قالب جاهز</button>
-                  </div>
-                  <textarea id="inQuestions" rows="7" placeholder="1 - السؤال: ...&#10;أ) ...&#10;ب) ...&#10;الإجابة: ب) ...&#10;التعليل: ..."></textarea>
-                </div>
-
-                <details class="format-guide">
-                  <summary style="cursor:pointer;font-weight:800;color:var(--gold-soft);">❓ كيف تكتب الأسئلة ليقرأها الموقع تلقائياً؟</summary>
-                  <pre id="templatePreview"></pre>
-                </details>
-
-                <div class="grid-3 field">
-                  <div>
-                    <label class="field-label" for="inQFrom">من سؤال رقم</label>
-                    <input type="number" id="inQFrom" value="1" min="1">
-                  </div>
-                  <div>
-                    <label class="field-label" for="inQTo">إلى سؤال رقم</label>
-                    <input type="number" id="inQTo" value="10" min="1">
-                  </div>
-                  <div>
-                    <label class="field-label" for="inTotalDisp">العدد الكلي فوق (0=تلقائي)</label>
-                    <input type="number" id="inTotalDisp" value="0" min="0">
-                  </div>
+      <div class="inspector-body">
+        <!-- ================================================================ -->
+        <!-- TAB 1: QUESTIONS (Bulk Text Mode + Visual Card Builder Mode)     -->
+        <!-- ================================================================ -->
+        <div id="panelQuestions" role="tabpanel" aria-labelledby="tabQuestions">
+          <div class="panel-inner">
+            <!-- Editor Mode Switch -->
+            <div class="ctrl-section">
+              <div class="ctrl-section-head">
+                <h2>طريقة إدخال الأسئلة</h2>
+                <div class="segmented-control" role="tablist" aria-label="اختر محرر الأسئلة">
+                  <button type="button" class="seg-btn active" id="btnModeBulk" role="tab" aria-selected="true">لصق سريع</button>
+                  <button type="button" class="seg-btn" id="btnModeVisual" role="tab" aria-selected="false">محرر مرئي</button>
                 </div>
               </div>
-            </details>
 
-            <!-- 2. Answer Mode & Themes -->
-            <details class="acc" id="acc2" open>
-              <summary>
-                <span class="acc-summary-label">🎨 2. طريقة عرض الإجابة والألوان والثيمات <span class="acc-badge" id="badgeTheme">صعود الإجابة</span></span>
-                <svg class="acc-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
-              </summary>
-              <div class="acc-body">
-                <div class="field">
-                  <span class="field-label">✨ طريقة عرض الإجابة الصحيحة والتفسير</span>
-                  <div class="chips" id="chipsAnswerMode">
-                    <button type="button" class="chip active" data-val="lift">⬆️ صعود الإجابة الصحيحة + التفسير مكان الخطأ (الأساسي)</button>
-                    <button type="button" class="chip" data-val="classic">📋 الوضع الكلاسيكي</button>
-                  </div>
-                </div>
+              <!-- Quick Starter Samples -->
+              <div class="chip-grid">
+                <button type="button" class="choice-chip" id="btnLoadM2">📘 كيمياء (10)</button>
+                <button type="button" class="choice-chip" id="btnLoadElec">⚡ كهربية</button>
+                <button type="button" class="choice-chip" id="btnLoadGeneral">🌍 فيزياء وأحياء</button>
+                <button type="button" class="choice-chip" id="btnLoadMath">📐 رياضيات</button>
+              </div>
+            </div>
 
-                <div class="field">
-                  <span class="field-label">📋 شكل عرض التفسير / التعليل</span>
-                  <div class="chips" id="chipsExpLayout">
-                    <button type="button" class="chip active" data-val="box">📝 صندوق تعليل موحّد</button>
-                    <button type="button" class="chip" data-val="cards">🗂️ بطاقات شرح منظمة (3 بطاقات)</button>
-                  </div>
-                </div>
-
-                <div class="field">
-                  <span class="field-label">🎨 ثيمات الألوان الجاهزة</span>
-                  <div class="swatches" id="themeSwatches">
-                    <button type="button" class="swatch active" data-val="navy_gold" style="background:#0F172A;color:#F8FAFC;"><span class="swatch-dot" style="background:#E6B84C"></span>كحلي ذهبي</button>
-                    <button type="button" class="swatch" data-val="emerald_lab" style="background:#061E1C;color:#F0FDFA;"><span class="swatch-dot" style="background:#34D399"></span>زمردي علمي</button>
-                    <button type="button" class="swatch" data-val="royal_purple" style="background:#140E26;color:#FAF5FF;"><span class="swatch-dot" style="background:#C084FC"></span>بنفسجي ملكي</button>
-                    <button type="button" class="swatch" data-val="obsidian_gold" style="background:#0B0D11;color:#F9FAFB;"><span class="swatch-dot" style="background:#F59E0B"></span>أسود فحمي</button>
-                    <button type="button" class="swatch" data-val="daylight_white" style="background:#F4F7FB;color:#0F172A;"><span class="swatch-dot" style="background:#D97706"></span>أبيض نهاري</button>
-                  </div>
-                </div>
-
-                <label class="toggle-row">
-                  <span>🖍️ تلوين الكلمات المفتاحية تلقائياً (راسب، أكسدة، اختزال، يزيد، يقل، غلط...)</span>
-                  <input type="checkbox" id="chkHlKw" checked>
+            <!-- BULK TEXT AUTHORING VIEW -->
+            <div id="viewBulkEditor" class="ctrl-section">
+              <div class="grid-2">
+                <label class="dropzone-btn" id="dropTxtZone">
+                  <span>📄 رفع ملف (.txt)</span>
+                  <input type="file" id="inTxtFile" accept=".txt">
                 </label>
+                <label class="dropzone-btn" id="dropDiagZone">
+                  <span>🖼️ صور الأسئلة (9.png)</span>
+                  <input type="file" id="inDiagFiles" accept="image/*" multiple>
+                </label>
+              </div>
+              <div class="file-status-row">
+                <span class="file-status-name" id="diagInfo"></span>
+                <button type="button" class="link-clear" id="btnClearDiag">✕ مسح الصور</button>
+              </div>
 
-                <label class="toggle-row">
-                  <span>🖌️ تفعيل تخصيص الألوان يدوياً بالأسفل</span>
+              <div class="field">
+                <div class="ctrl-section-head">
+                  <label for="inQuestions">نص الأسئلة (يدعم حتى 150+ سؤال)</label>
+                  <button type="button" class="btn btn-sm btn-ghost" id="btnCopyTemplate">📋 نسخ قالب</button>
+                </div>
+                <div class="symbol-strip" id="symbolBar" aria-label="شريط رموز علمية سريعة">
+                  <button type="button" class="sym-key" data-sym="→">→</button>
+                  <button type="button" class="sym-key" data-sym="⇌">⇌</button>
+                  <button type="button" class="sym-key" data-sym="₂">₂</button>
+                  <button type="button" class="sym-key" data-sym="₃">₃</button>
+                  <button type="button" class="sym-key" data-sym="₄">₄</button>
+                  <button type="button" class="sym-key" data-sym="²⁺">²⁺</button>
+                  <button type="button" class="sym-key" data-sym="³⁺">³⁺</button>
+                  <button type="button" class="sym-key" data-sym="⁻">⁻</button>
+                  <button type="button" class="sym-key" data-sym="Δ">Δ</button>
+                  <button type="button" class="sym-key" data-sym="√">√</button>
+                  <button type="button" class="sym-key" data-sym="π">π</button>
+                  <button type="button" class="sym-key" data-sym="°">°</button>
+                </div>
+                <textarea id="inQuestions" rows="9" placeholder="1 - السؤال: ...&#10;أ) ...&#10;ب) ...&#10;الإجابة: ب) ...&#10;التعليل: ..."></textarea>
+              </div>
+            </div>
+
+            <!-- VISUAL QUESTION CARD BUILDER VIEW -->
+            <div id="viewVisualEditor" class="ctrl-section" hidden>
+              <div class="visual-editor-box">
+                <div class="ve-header">
+                  <span class="ve-title" id="veHeading">تحرير السؤال 1</span>
+                  <div class="ve-actions">
+                    <button type="button" class="btn btn-sm" id="btnVeAdd">+ جديد</button>
+                    <button type="button" class="btn btn-sm" id="btnVeDup" title="تكرار السؤال">تكرار</button>
+                    <button type="button" class="btn btn-sm btn-danger" id="btnVeDel" title="حذف السؤال">حذف</button>
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label for="veQuestion">نص السؤال</label>
+                  <textarea id="veQuestion" rows="3" placeholder="اكتب نص السؤال هنا..."></textarea>
+                </div>
+
+                <div class="field">
+                  <label for="veTopic">اسم الدرس / الموضوع (اختياري)</label>
+                  <input type="text" id="veTopic" placeholder="مثال: الكيمياء الكهربية">
+                </div>
+
+                <div class="field">
+                  <div class="ctrl-section-head">
+                    <span class="field-label">الاختيارات (اضغط ✓ لتحديد الإجابة الصحيحة)</span>
+                    <button type="button" class="btn btn-sm btn-ghost" id="btnVeAddOpt">+ اختيار</button>
+                  </div>
+                  <div class="ve-opt-list" id="veOptList"></div>
+                </div>
+
+                <div class="field">
+                  <label for="veExplanation">التعليل / التفسير</label>
+                  <textarea id="veExplanation" rows="3" placeholder="اشرح لماذا هذه هي الإجابة الصحيحة..."></textarea>
+                </div>
+
+                <div class="ve-diag-row">
+                  <img class="ve-diag-thumb" id="veDiagThumb" alt="صورة الرسم المرفقة بالسؤال">
+                  <label class="dropzone-btn" style="flex:1;">
+                    <span>🖼️ إرفاق صورة رسم لهذا السؤال</span>
+                    <input type="file" id="inVeDiagFile" accept="image/*">
+                  </label>
+                  <button type="button" class="btn btn-sm btn-danger" id="btnVeClearDiag" hidden>حذف</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Question Range & Counter -->
+            <div class="ctrl-section">
+              <div class="ctrl-section-head">
+                <h3>نطاق التصدير والعدّاد</h3>
+              </div>
+              <div class="grid-3">
+                <div class="field">
+                  <label for="inQFrom">من سؤال</label>
+                  <input type="number" id="inQFrom" value="1" min="1">
+                </div>
+                <div class="field">
+                  <label for="inQTo">إلى سؤال</label>
+                  <input type="number" id="inQTo" value="10" min="1">
+                </div>
+                <div class="field">
+                  <label for="inTotalDisp">الكلي (0=تلقائي)</label>
+                  <input type="number" id="inTotalDisp" value="0" min="0">
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ================================================================ -->
+        <!-- TAB 2: DESIGN, SMART MAX-FIT TYPOGRAPHY & THEMES                 -->
+        <!-- ================================================================ -->
+        <div id="panelDesign" role="tabpanel" aria-labelledby="tabDesign" hidden="until-found">
+          <div class="panel-inner">
+            <!-- Hero Feature: Smart Max-Fit Typography -->
+            <div class="feature-callout">
+              <div class="feature-callout-head">
+                <div>
+                  <div class="feature-callout-title">✨ التكبير الذكي التلقائي للخط (Max-Fit)</div>
+                  <p class="feature-callout-desc">يجعل الكلام دائماً بأكبر حجم ممكن ومريح للعين في كل سؤال مع حماية تامة من خروج أي كلمة عن الشاشة.</p>
+                </div>
+                <input type="checkbox" id="chkAutoMaxText" checked aria-label="تفعيل التكبير الذكي التلقائي للخط" style="inline-size:20px;block-size:20px;cursor:pointer;">
+              </div>
+
+              <div class="slider-field" id="maxFitScaleWrap">
+                <div class="slider-meta">
+                  <label for="slTextScale">نسبة ملء الكلام للشاشة</label>
+                  <output id="valTextScale" for="slTextScale">100% (أقصى حجم)</output>
+                </div>
+                <input type="range" id="slTextScale" min="0.75" max="1.0" step="0.05" value="1.0">
+              </div>
+
+              <div id="manualFontSizesWrap" hidden>
+                <div class="grid-3">
+                  <div class="slider-field">
+                    <div class="slider-meta"><label for="slQSize">السؤال</label><output id="valQSize" for="slQSize">42</output></div>
+                    <input type="range" id="slQSize" min="24" max="64" step="1" value="42">
+                  </div>
+                  <div class="slider-field">
+                    <div class="slider-meta"><label for="slOptSize">الاختيارات</label><output id="valOptSize" for="slOptSize">32</output></div>
+                    <input type="range" id="slOptSize" min="18" max="50" step="1" value="32">
+                  </div>
+                  <div class="slider-field">
+                    <div class="slider-meta"><label for="slExpSize">التعليل</label><output id="valExpSize" for="slExpSize">28</output></div>
+                    <input type="range" id="slExpSize" min="18" max="48" step="1" value="28">
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Video Aspect Ratio & Quality -->
+            <div class="ctrl-section">
+              <div class="ctrl-section-head">
+                <h2>مقاس وجودة الفيديو</h2>
+              </div>
+              <div class="ratio-grid" id="chipsSize">
+                <button type="button" class="ratio-card active" data-val="1280x720">
+                  <span class="ratio-icon r-16-9" aria-hidden="true"></span>
+                  <strong>يوتيوب HD</strong>
+                  <small>1280×720</small>
+                </button>
+                <button type="button" class="ratio-card" data-val="720x1280">
+                  <span class="ratio-icon r-9-16" aria-hidden="true"></span>
+                  <strong>ريلز / شورتس</strong>
+                  <small>720×1280</small>
+                </button>
+                <button type="button" class="ratio-card" data-val="1080x1080">
+                  <span class="ratio-icon r-1-1" aria-hidden="true"></span>
+                  <strong>مربع سوشيال</strong>
+                  <small>1080×1080</small>
+                </button>
+                <button type="button" class="ratio-card" data-val="1920x1080">
+                  <span class="ratio-icon r-16-9" aria-hidden="true"></span>
+                  <strong>يوتيوب FHD</strong>
+                  <small>1920×1080</small>
+                </button>
+                <button type="button" class="ratio-card" data-val="1080x1920">
+                  <span class="ratio-icon r-9-16" aria-hidden="true"></span>
+                  <strong>ريلز FHD</strong>
+                  <small>1080×1920</small>
+                </button>
+              </div>
+            </div>
+
+            <!-- 8 Broadcast Video Themes -->
+            <div class="ctrl-section">
+              <div class="ctrl-section-head">
+                <h3>ثيمات الفيديو الاحترافية</h3>
+              </div>
+              <div class="theme-grid" id="themeSwatches">
+                <button type="button" class="theme-card active" data-val="navy_gold">
+                  <span class="theme-preview-chip" style="background:#0F172A;"><span class="theme-preview-dot" style="background:#E6B84C;"></span></span>
+                  <span>كحلي ذهبي</span>
+                </button>
+                <button type="button" class="theme-card" data-val="emerald_lab">
+                  <span class="theme-preview-chip" style="background:#051B19;"><span class="theme-preview-dot" style="background:#34D399;"></span></span>
+                  <span>زمردي علمي</span>
+                </button>
+                <button type="button" class="theme-card" data-val="cobalt_studio">
+                  <span class="theme-preview-chip" style="background:#0A1428;"><span class="theme-preview-dot" style="background:#38BDF8;"></span></span>
+                  <span>أزرق كوبالت</span>
+                </button>
+                <button type="button" class="theme-card" data-val="chalkboard_pro">
+                  <span class="theme-preview-chip" style="background:#13201B;"><span class="theme-preview-dot" style="background:#F4C452;"></span></span>
+                  <span>سبورة احترافية</span>
+                </button>
+                <button type="button" class="theme-card" data-val="obsidian_gold">
+                  <span class="theme-preview-chip" style="background:#0B0D11;"><span class="theme-preview-dot" style="background:#F59E0B;"></span></span>
+                  <span>فحمي ذهبي</span>
+                </button>
+                <button type="button" class="theme-card" data-val="royal_purple">
+                  <span class="theme-preview-chip" style="background:#140E26;"><span class="theme-preview-dot" style="background:#C084FC;"></span></span>
+                  <span>بنفسجي ملكي</span>
+                </button>
+                <button type="button" class="theme-card" data-val="warm_editorial">
+                  <span class="theme-preview-chip" style="background:#F7F4EE;"><span class="theme-preview-dot" style="background:#0F766E;"></span></span>
+                  <span>ورقي دافئ</span>
+                </button>
+                <button type="button" class="theme-card" data-val="daylight_white">
+                  <span class="theme-preview-chip" style="background:#F1F5F9;"><span class="theme-preview-dot" style="background:#D97706;"></span></span>
+                  <span>أبيض نهاري</span>
+                </button>
+              </div>
+
+              <details class="clean-disclosure">
+                <summary>🎨 تخصيص ألوان الفيديو يدوياً</summary>
+                <label class="switch-row" style="margin-block-end:0.6rem;">
+                  <span>تفعيل الألوان المخصصة</span>
                   <input type="checkbox" id="chkCustomColors">
                 </label>
+                <div class="color-pickers-row">
+                  <div class="color-cell"><span>الخلفية</span><input type="color" id="colBg" value="#0F172A" aria-label="لون الخلفية"></div>
+                  <div class="color-cell"><span>المميز</span><input type="color" id="colAccent" value="#E6B84C" aria-label="اللون المميز"></div>
+                  <div class="color-cell"><span>النص</span><input type="color" id="colText" value="#F8FAFC" aria-label="لون النص"></div>
+                  <div class="color-cell"><span>الصحيحة</span><input type="color" id="colCorrect" value="#1E7A48" aria-label="لون الإجابة الصحيحة"></div>
+                  <div class="color-cell"><span>الكروت</span><input type="color" id="colOpt" value="#1E293B" aria-label="لون كروت الاختيارات"></div>
+                </div>
+              </details>
+            </div>
 
-                <div class="color-row">
-                  <div class="color-item"><span>الخلفية</span><input type="color" id="colBg" value="#0F172A" aria-label="لون الخلفية"></div>
-                  <div class="color-item"><span>المميز</span><input type="color" id="colAccent" value="#E6B84C" aria-label="اللون المميز"></div>
-                  <div class="color-item"><span>النص</span><input type="color" id="colText" value="#F8FAFC" aria-label="لون النص"></div>
-                  <div class="color-item"><span>الإجابة</span><input type="color" id="colCorrect" value="#2E7D4B" aria-label="لون الإجابة الصحيحة"></div>
-                  <div class="color-item"><span>الكروت</span><input type="color" id="colOpt" value="#1E293B" aria-label="لون الكروت"></div>
+            <!-- Answer & Explanation Presentation -->
+            <div class="ctrl-section">
+              <div class="ctrl-section-head">
+                <h3>أسلوب الإجابة والشرح</h3>
+              </div>
+              <div class="field">
+                <span class="field-label">طريقة كشف الإجابة</span>
+                <div class="chip-grid" id="chipsAnswerMode">
+                  <button type="button" class="choice-chip active" data-val="lift">⬆️ صعود الصحيحة + شرح واسع</button>
+                  <button type="button" class="choice-chip" data-val="classic">📋 الوضع الكلاسيكي</button>
                 </div>
               </div>
-            </details>
-
-            <!-- 3. Music, SFX & Timing -->
-            <details class="acc" id="acc3">
-              <summary>
-                <span class="acc-summary-label">🎵 3. الموسيقى الخلفية والمؤثرات والتوقيت <span class="acc-badge" id="badgeMusic">بيانو هادئ</span></span>
-                <svg class="acc-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
-              </summary>
-              <div class="acc-body">
-                <div class="field">
-                  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;">
-                    <span class="field-label" style="margin:0;">🎼 نمط الموسيقى الخلفية المدمجة</span>
-                    <button type="button" class="btn btn-dark btn-sm" id="btnTestAudio" style="flex:0 0 auto;padding:4px 10px;font-size:11.5px;">🔊 تجربة الصوت</button>
-                  </div>
-                  <div class="chips" id="chipsMusic">
-                    <button type="button" class="chip active" data-val="calm_piano">🎹 بيانو تعليمي هادئ</button>
-                    <button type="button" class="chip" data-val="focus_pulse">✨ إيقاع تركيز علمي</button>
-                    <button type="button" class="chip" data-val="study_lofi">🎧 لو-فاي دراسي</button>
-                    <button type="button" class="chip" data-val="none">🔇 صامت (مؤثرات فقط)</button>
-                  </div>
-                </div>
-
-                <div class="field">
-                  <label class="file-btn">🎵 أو ارفع ملف موسيقى خاص بك (MP3 / WAV / M4A)<input type="file" id="inMusicFile" accept="audio/*"></label>
-                  <div class="file-info-row">
-                    <div class="file-name" id="musicInfo"></div>
-                    <button type="button" class="clear-link" id="btnClearMusic">✕ إزالة الموسيقى</button>
-                  </div>
-                </div>
-
-                <div class="grid-2">
-                  <div class="slider-row">
-                    <div class="slider-top"><span>🎹 صوت الموسيقى</span><b id="valMusicVol">35%</b></div>
-                    <input type="range" id="slMusicVol" min="0" max="1" step="0.05" value="0.35">
-                  </div>
-                  <div class="slider-row">
-                    <div class="slider-top"><span>🔔 صوت المؤثرات</span><b id="valSfxVol">65%</b></div>
-                    <input type="range" id="slSfxVol" min="0" max="1" step="0.05" value="0.65">
-                  </div>
-                </div>
-
-                <label class="toggle-row">
-                  <span>🧠 توقيت ذكي تلقائي للأسئلة والتعليلات الطويلة</span>
-                  <input type="checkbox" id="chkAutoTiming" checked>
-                </label>
-
-                <div class="grid-2">
-                  <div class="slider-row">
-                    <div class="slider-top"><span>⏳ قراءة السؤال</span><b id="valQRead">3.0 ث</b></div>
-                    <input type="range" id="slQRead" min="1.5" max="8" step="0.5" value="3.0">
-                  </div>
-                  <div class="slider-row">
-                    <div class="slider-top"><span>⏱️ عدّاد التفكير</span><b id="valTimer">3 ث</b></div>
-                    <input type="range" id="slTimer" min="0" max="10" step="1" value="3">
-                  </div>
-                  <div class="slider-row">
-                    <div class="slider-top"><span>✅ الثبات على الإجابة</span><b id="valAnsHold">1.5 ث</b></div>
-                    <input type="range" id="slAnsHold" min="0.5" max="4" step="0.5" value="1.5">
-                  </div>
-                  <div class="slider-row">
-                    <div class="slider-top"><span>💡 مدة عرض التفسير</span><b id="valExpHold">5.5 ث</b></div>
-                    <input type="range" id="slExpHold" min="2" max="14" step="0.5" value="5.5">
-                  </div>
+              <div class="field">
+                <span class="field-label">تصميم صندوق التعليل</span>
+                <div class="chip-grid" id="chipsExpLayout">
+                  <button type="button" class="choice-chip active" data-val="box">📝 صندوق موحّد كبير</button>
+                  <button type="button" class="choice-chip" data-val="cards">🗂️ 3 بطاقات ذكية</button>
                 </div>
               </div>
-            </details>
+              <label class="switch-row">
+                <span>🖍️ تلوين الكلمات العلمية المفتاحية تلقائياً</span>
+                <input type="checkbox" id="chkHlKw" checked>
+              </label>
+            </div>
 
-            <!-- 4. Fonts, Sizes, Patterns, Transitions -->
-            <details class="acc" id="acc4">
-              <summary>
-                <span class="acc-summary-label">🔤 4. الخطوط والمقاسات والخلفيات والانتقالات <span class="acc-badge" id="badgeSize">1280x720</span></span>
-                <svg class="acc-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
-              </summary>
-              <div class="acc-body">
+            <!-- Font, Pattern, Timer, Transitions -->
+            <div class="ctrl-section">
+              <div class="ctrl-section-head">
+                <h3>الخط والزخرفة والحركة</h3>
+              </div>
+
+              <div class="field">
+                <span class="field-label">نوع الخط العربي في الفيديو</span>
+                <div class="chip-grid" id="chipsFont">
+                  <button type="button" class="choice-chip active" data-val="Cairo" style="font-family:'Cairo',sans-serif;">Cairo</button>
+                  <button type="button" class="choice-chip" data-val="IBM Plex Sans Arabic" style="font-family:'IBM Plex Sans Arabic',sans-serif;">IBM Plex</button>
+                  <button type="button" class="choice-chip" data-val="Tajawal" style="font-family:'Tajawal',sans-serif;">Tajawal</button>
+                  <button type="button" class="choice-chip" data-val="Almarai" style="font-family:'Almarai',sans-serif;">Almarai</button>
+                  <button type="button" class="choice-chip" data-val="Amiri" style="font-family:'Amiri',serif;">Amiri</button>
+                </div>
+              </div>
+
+              <div class="field">
+                <span class="field-label">خلفية الزينة المتحركة</span>
+                <div class="chip-grid" id="chipsPattern">
+                  <button type="button" class="choice-chip active" data-val="none">سادة</button>
+                  <button type="button" class="choice-chip" data-val="dots">نقاط</button>
+                  <button type="button" class="choice-chip" data-val="hex">سداسي</button>
+                  <button type="button" class="choice-chip" data-val="molecules">جزيئات</button>
+                  <button type="button" class="choice-chip" data-val="grid">شبكة</button>
+                </div>
+              </div>
+
+              <div class="grid-2">
                 <div class="field">
-                  <span class="field-label">📐 مقاس وجودة الفيديو</span>
-                  <div class="chips" id="chipsSize">
-                    <button type="button" class="chip active" data-val="1280x720">📺 يوتيوب 720p HD</button>
-                    <button type="button" class="chip" data-val="1920x1080">🎬 يوتيوب 1080p FHD</button>
-                    <button type="button" class="chip" data-val="720x1280">📱 ريلز / شورتس 9:16</button>
-                    <button type="button" class="chip" data-val="1080x1920">📱 ريلز FHD 9:16</button>
-                    <button type="button" class="chip" data-val="1080x1080">🟦 مربع 1:1</button>
+                  <span class="field-label">شكل العدّاد</span>
+                  <div class="chip-grid" id="chipsTimerStyle">
+                    <button type="button" class="choice-chip active" data-val="ring">⭕ دائري</button>
+                    <button type="button" class="choice-chip" data-val="pill">💊 كبسولة</button>
+                    <button type="button" class="choice-chip" data-val="bar">▬ شريط</button>
                   </div>
                 </div>
-
                 <div class="field">
-                  <span class="field-label">🔤 نوع الخط العربي</span>
-                  <div class="chips" id="chipsFont">
-                    <button type="button" class="chip active" data-val="Cairo">Cairo</button>
-                    <button type="button" class="chip" data-val="Tajawal">Tajawal</button>
-                    <button type="button" class="chip" data-val="Almarai">Almarai</button>
-                    <button type="button" class="chip" data-val="Amiri">Amiri</button>
-                  </div>
-                </div>
-
-                <div class="grid-3">
-                  <div class="slider-row">
-                    <div class="slider-top"><span>حجم السؤال</span><b id="valQSize">36</b></div>
-                    <input type="range" id="slQSize" min="24" max="56" step="1" value="36">
-                  </div>
-                  <div class="slider-row">
-                    <div class="slider-top"><span>الاختيارات</span><b id="valOptSize">27</b></div>
-                    <input type="range" id="slOptSize" min="18" max="44" step="1" value="27">
-                  </div>
-                  <div class="slider-row">
-                    <div class="slider-top"><span>التعليل</span><b id="valExpSize">24</b></div>
-                    <input type="range" id="slExpSize" min="18" max="42" step="1" value="24">
-                  </div>
-                </div>
-
-                <div class="field">
-                  <span class="field-label">✨ خلفية الزينة المتحركة</span>
-                  <div class="chips" id="chipsPattern">
-                    <button type="button" class="chip active" data-val="none">سادة</button>
-                    <button type="button" class="chip" data-val="hex">حلقات بنزين</button>
-                    <button type="button" class="chip" data-val="molecules">جزيئات وذرات</button>
-                    <button type="button" class="chip" data-val="grid">شبكة هندسية</button>
-                  </div>
-                </div>
-
-                <div class="field">
-                  <span class="field-label">⏱️ شكل عدّاد التفكير</span>
-                  <div class="chips" id="chipsTimerStyle">
-                    <button type="button" class="chip active" data-val="ring">⭕ دائري مضيء</button>
-                    <button type="button" class="chip" data-val="pill">💊 كبسولة رقمية</button>
-                    <button type="button" class="chip" data-val="bar">▬ شريط تقدم</button>
-                  </div>
-                </div>
-
-                <div class="field">
-                  <span class="field-label">🎞️ نمط الانتقال بين الأسئلة</span>
-                  <div class="chips" id="chipsTrans">
-                    <button type="button" class="chip active" data-val="fade">تلاشي ناعم</button>
-                    <button type="button" class="chip" data-val="slide">انزلاق جانبي</button>
-                    <button type="button" class="chip" data-val="zoom">تكبير خفيف</button>
-                    <button type="button" class="chip" data-val="none">بدون انتقال</button>
+                  <span class="field-label">الانتقال</span>
+                  <div class="chip-grid" id="chipsTrans">
+                    <button type="button" class="choice-chip active" data-val="fade">تلاشي</button>
+                    <button type="button" class="choice-chip" data-val="slide">انزلاق</button>
+                    <button type="button" class="choice-chip" data-val="zoom">تكبير</button>
+                    <button type="button" class="choice-chip" data-val="none">بدون</button>
                   </div>
                 </div>
               </div>
-            </details>
-
-            <!-- 5. Identity, Intro/Outro, Watermark & Optional Server -->
-            <details class="acc" id="acc5">
-              <summary>
-                <span class="acc-summary-label">🏷️ 5. الهوية البصرية والمقدمة والختام واللوجو</span>
-                <svg class="acc-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
-              </summary>
-              <div class="acc-body">
-                <div class="field">
-                  <label class="field-label" for="inTopTitle">🏷️ العنوان العلوي (يمين)</label>
-                  <input type="text" id="inTopTitle" value="مراجعة ليلة الامتحان | أسئلة اختيار من متعدد" placeholder="مثال: مراجعة ليلة الامتحان | الكيمياء">
-                </div>
-
-                <div class="grid-2 field">
-                  <div>
-                    <label class="field-label" for="inFootRight">✍️ التذييل يمين (اسم المعلم / القناة)</label>
-                    <input type="text" id="inFootRight" value="إعداد: أ/ اسم المعلم" placeholder="اكتب اسمك هنا">
-                  </div>
-                  <div>
-                    <label class="field-label" for="inFootCenter">🎨 التذييل وسط (اختياري)</label>
-                    <input type="text" id="inFootCenter" value="منصة المراجعة التعليمية" placeholder="اسم القناة أو المنصة">
-                  </div>
-                </div>
-
-                <label class="toggle-row">
-                  <span>📊 إظهار خط التقدم الرفيع تحت الشريط العلوي</span>
-                  <input type="checkbox" id="chkProgLine" checked>
-                </label>
-
-                <label class="toggle-row">
-                  <span>🎬 تفعيل شاشة المقدمة (Intro)</span>
-                  <input type="checkbox" id="chkIntro">
-                </label>
-                <div class="grid-2 field">
-                  <div>
-                    <label class="field-label" for="inIntroTitle">عنوان المقدمة</label>
-                    <input type="text" id="inIntroTitle" value="مراجعة ليلة الامتحان">
-                  </div>
-                  <div>
-                    <label class="field-label" for="inIntroSub">وصف المقدمة</label>
-                    <input type="text" id="inIntroSub" value="أسئلة شاملة بالإجابات والتعليل الكامل">
-                  </div>
-                </div>
-
-                <label class="toggle-row">
-                  <span>🏁 تفعيل شاشة الختام (Outro)</span>
-                  <input type="checkbox" id="chkOutro">
-                </label>
-                <div class="grid-2 field">
-                  <div>
-                    <label class="field-label" for="inOutroTitle">عنوان الختام</label>
-                    <input type="text" id="inOutroTitle" value="مع أطيب التمنيات بالتفوق والنجاح">
-                  </div>
-                  <div>
-                    <label class="field-label" for="inOutroSub">رسالة الختام</label>
-                    <input type="text" id="inOutroSub" value="اشترك في القناة وشارك الفيديو مع زملائك">
-                  </div>
-                </div>
-
-                <div class="grid-2 field">
-                  <label class="file-btn">🖼️ رفع لوجو القناة (PNG)<input type="file" id="inLogoFile" accept="image/*"></label>
-                  <label class="file-btn">📱 رفع صورة QR للختام<input type="file" id="inQrFile" accept="image/*"></label>
-                </div>
-                <div class="file-info-row">
-                  <div class="file-name" id="brandFilesInfo"></div>
-                  <button type="button" class="clear-link" id="btnClearBrand">✕ مسح اللوجو/QR</button>
-                </div>
-
-                <div class="field">
-                  <label class="field-label" for="inWmText">✍️ نص علامة مائية (اختياري)</label>
-                  <input type="text" id="inWmText" placeholder="مثال: اسم قناتك أو منصتك">
-                </div>
-
-                <div class="field">
-                  <span class="field-label">📍 موضع العلامة المائية</span>
-                  <div class="chips" id="chipsWmPos">
-                    <button type="button" class="chip active" data-val="bottom-left">أسفل يسار</button>
-                    <button type="button" class="chip" data-val="bottom-right">أسفل يمين</button>
-                    <button type="button" class="chip" data-val="top-left">أعلى يسار</button>
-                    <button type="button" class="chip" data-val="center">المنتصف</button>
-                  </div>
-                </div>
-
-                <div class="slider-row">
-                  <div class="slider-top"><span>👁️ شفافية العلامة المائية</span><b id="valWmOpacity">35%</b></div>
-                  <input type="range" id="slWmOpacity" min="0.1" max="0.9" step="0.05" value="0.35">
-                </div>
-
-                <!-- Optional Advanced Engine Switcher -->
-                <details class="format-guide" style="margin-top:14px;">
-                  <summary style="cursor:pointer;font-weight:800;color:var(--muted);">⚙️ إعدادات متقدمة: محرك التصدير (المتصفح / السيرفر)</summary>
-                  <div class="field">
-                    <span class="field-label">اختر محرك التصدير</span>
-                    <div class="chips" id="chipsEngineMode">
-                      <button type="button" class="chip active" data-val="browser">⚡ محرك المتصفح (مباشر ومجاني)</button>
-                      <button type="button" class="chip" data-val="server">🖥️ محرك السيرفر (Playwright + FFmpeg)</button>
-                    </div>
-                  </div>
-                  <div class="field" id="serverUrlWrap" style="display:none;">
-                    <label class="field-label" for="inServerUrl">رابط السيرفر (اتركه فارغاً إذا كنت تتصفح الموقع من نفس السيرفر)</label>
-                    <input type="url" id="inServerUrl" dir="ltr" placeholder="https://your-space.hf.space">
-                  </div>
-                  <p class="helper-note">الوضع الافتراضي يعمل 100% داخل متصفحك بدون رفع ملفات لأي سيرفر وبلا حدود يومية.</p>
-                </details>
-              </div>
-            </details>
-
-            <!-- 6. All Free Natural Voiceover Options (Shared Component mounted here in Pro Mode) -->
-            <details class="acc" id="acc6">
-              <summary>
-                <span class="acc-summary-label">🎙️ 6. التعليق الصوتي الطبيعي المجاني (جميع المحركات) <span class="acc-badge" id="badgeVoice">صامت</span></span>
-                <svg class="acc-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
-              </summary>
-              <div class="acc-body" id="proVoiceSlot">
-                <!-- Shared Voiceover Panel (moves seamlessly between Pro #acc6 and Easy Step 3!) -->
-                <div id="sharedVoicePanel">
-                  <div class="field" style="margin-top:8px;">
-                    <span class="field-label">🎙️ اختر مصدر الصوت الطبيعي المجاني</span>
-                    <div class="voice-grid" id="voiceProviderGrid">
-                      <button type="button" class="voice-option active" data-voice="none">
-                        <strong>🔇 بدون تعليق صوتي</strong>
-                        <span>موسيقى ومؤثرات فقط (الافتراضي)</span>
-                      </button>
-                      <button type="button" class="voice-option" data-voice="edge">
-                        <strong>✨ Edge Neural (مجاني بلا مفتاح)</strong>
-                        <span>شاكر / سلمى مصري • حامد فصحى (عبر السيرفر أو Colab)</span>
-                      </button>
-                      <button type="button" class="voice-option" data-voice="gemini">
-                        <strong>🤖 Gemini 3.8 TTS (طبيعي جداً)</strong>
-                        <span>مباشرة من المتصفح بمفتاح AI Studio المجاني</span>
-                      </button>
-                      <button type="button" class="voice-option" data-voice="azure">
-                        <strong>☁️ Azure Speech F0 (رسمي مجاني)</strong>
-                        <span>500 ألف حرف/شهر مجاناً — أصوات مصرية وفصحى</span>
-                      </button>
-                      <button type="button" class="voice-option" data-voice="google_cloud">
-                        <strong>🌐 Google Cloud TTS (رسمي مجاني)</strong>
-                        <span>مليون حرف/شهر مجاناً — WaveNet عربي</span>
-                      </button>
-                      <button type="button" class="voice-option" data-voice="record_upload">
-                        <strong>🎙️ صوتك الشخصي / ملفات MP3</strong>
-                        <span>سجّل بالميكروفون أو ارفع صوتيات جاهزة (أوفلاين 100%)</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  <!-- Common Voice Controls (shown when provider != none) -->
-                  <div id="voiceCommonControls" style="display:none;">
-                    <div class="field">
-                      <span class="field-label">📖 ماذا يقرأ المعلق الصوتي؟</span>
-                      <div class="chips" id="chipsVoiceScope">
-                        <button type="button" class="chip active" data-val="q_exp">السؤال + التعليل (الأفضل)</button>
-                        <button type="button" class="chip" data-val="q_opts_exp">السؤال + الاختيارات + التعليل</button>
-                        <button type="button" class="chip" data-val="exp_only">التعليل فقط</button>
-                        <button type="button" class="chip" data-val="q_only">السؤال فقط</button>
-                      </div>
-                    </div>
-
-                    <div class="grid-2" style="align-items:center;">
-                      <div class="slider-row">
-                        <div class="slider-top"><span>🔊 مستوى التعليق الصوتي</span><b id="valVoiceVol">100%</b></div>
-                        <input type="range" id="slVoiceVol" min="0.2" max="1.4" step="0.05" value="1.0">
-                      </div>
-                      <label class="toggle-row" style="margin-top:10px;">
-                        <span>🎚️ خفض الموسيقى تلقائياً أثناء الكلام</span>
-                        <input type="checkbox" id="chkAutoDuck" checked>
-                      </label>
-                    </div>
-
-                    <!-- Provider Sub-Panel: Edge Neural TTS -->
-                    <div class="voice-subpanel" id="panelVoiceEdge" style="display:none;">
-                      <div class="grid-2">
-                        <div>
-                          <label class="field-label" for="selEdgeVoice">🗣️ الصوت العربي (Microsoft Neural)</label>
-                          <select id="selEdgeVoice">
-                            <option value="ar-EG-ShakirNeural">شاكر — مصري (رجل)</option>
-                            <option value="ar-EG-SalmaNeural">سلمى — مصري (سيدة)</option>
-                            <option value="ar-SA-HamedNeural">حامد — فصحى (رجل)</option>
-                            <option value="ar-SA-ZariyahNeural">زارية — فصحى (سيدة)</option>
-                            <option value="ar-AE-HamdanNeural">حمدان — خليجي (رجل)</option>
-                            <option value="ar-SY-LaithNeural">ليث — شامي (رجل)</option>
-                          </select>
-                        </div>
-                        <div>
-                          <label class="field-label" for="selEdgeRate">⚡ سرعة القراءة</label>
-                          <select id="selEdgeRate">
-                            <option value="-15%">بطيئة (-15%)</option>
-                            <option value="-5%">هادئة (-5%)</option>
-                            <option value="+0%" selected>طبيعية (0%)</option>
-                            <option value="+10%">سريعة قليلاً (+10%)</option>
-                            <option value="+20%">سريعة للريلز (+20%)</option>
-                          </select>
-                        </div>
-                      </div>
-                      <div class="field">
-                        <label class="field-label" for="inEdgeServerUrl">رابط سيرفر Edge TTS (اختياري — اتركه فارغاً إذا كنت على سيرفر Docker / HF Spaces)</label>
-                        <input type="url" id="inEdgeServerUrl" dir="ltr" placeholder="https://your-space.hf.space">
-                      </div>
-                      <div class="field" style="display:flex;gap:8px;flex-wrap:wrap;">
-                        <button type="button" class="btn btn-dark btn-sm" id="btnDownloadColabTts">📥 تحميل سكربت Colab مجاني لتوليد صوت كل الأسئلة (Edge-TTS)</button>
-                      </div>
-                      <p class="helper-note">يعمل Edge TTS تلقائياً عند تشغيل نسخة Docker على Hugging Face Spaces المجاني، أو يمكنك تحميل سكربت Colab أعلاه لتوليد صوت 500 سؤال في دقيقة واحدة ورفعها من خيار «ملفات MP3».</p>
-                    </div>
-
-                    <!-- Provider Sub-Panel: Gemini 3.8 TTS -->
-                    <div class="voice-subpanel" id="panelVoiceGemini" style="display:none;">
-                      <div class="field" style="margin-top:0;">
-                        <label class="field-label" for="inGeminiKey">🔑 مفتاح Gemini API المجاني (يُحفظ على جهازك فقط)</label>
-                        <input type="password" id="inGeminiKey" dir="ltr" placeholder="AIzaSy...">
-                      </div>
-                      <div class="grid-3 field">
-                        <div>
-                          <label class="field-label" for="selGeminiVoice">🗣️ الصوت</label>
-                          <select id="selGeminiVoice">
-                            <option value="Kore">Kore (واضح ومتزن)</option>
-                            <option value="Orus">Orus (رجالي رصين)</option>
-                            <option value="Puck">Puck (حيوي للريلز)</option>
-                            <option value="Charon">Charon (عميق وهادئ)</option>
-                            <option value="Fenrir">Fenrir (حماسي)</option>
-                            <option value="Aoede">Aoede (نسائي دافئ)</option>
-                            <option value="Zephyr">Zephyr (ناعم ومريح)</option>
-                          </select>
-                        </div>
-                        <div>
-                          <label class="field-label" for="selGeminiStyle">🎭 الأسلوب واللهجة</label>
-                          <select id="selGeminiStyle">
-                            <option value="egyptian">مصري تعليمي دافئ</option>
-                            <option value="msa">فصحى تعليمية واضحة</option>
-                            <option value="energetic">حماسي وسريع للريلز</option>
-                          </select>
-                        </div>
-                        <div>
-                          <label class="field-label" for="selGeminiModel">⚡ النموذج</label>
-                          <select id="selGeminiModel">
-                            <option value="gemini-3.8-flash-lite-tts">3.8 Flash-Lite (أسرع)</option>
-                            <option value="gemini-3.8-flash-tts">3.8 Flash (أعلى تعبيراً)</option>
-                          </select>
-                        </div>
-                      </div>
-                      <p class="helper-note">احصل على مفتاح مجاني في دقيقة من <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a> — يعمل مباشرة من متصفحك بدون أي سيرفر!</p>
-                    </div>
-
-                    <!-- Provider Sub-Panel: Azure Speech F0 -->
-                    <div class="voice-subpanel" id="panelVoiceAzure" style="display:none;">
-                      <div class="grid-2">
-                        <div>
-                          <label class="field-label" for="inAzureKey">🔑 مفتاح Azure Speech (باقة F0 المجانية)</label>
-                          <input type="password" id="inAzureKey" dir="ltr" placeholder="Azure Subscription Key">
-                        </div>
-                        <div>
-                          <label class="field-label" for="inAzureRegion">🌍 المنطقة (Region)</label>
-                          <input type="text" id="inAzureRegion" dir="ltr" value="eastus" placeholder="eastus / westeurope">
-                        </div>
-                      </div>
-                      <div class="field">
-                        <label class="field-label" for="selAzureVoice">🗣️ الصوت الرسمي (Microsoft Neural)</label>
-                        <select id="selAzureVoice">
-                          <option value="ar-EG-ShakirNeural">شاكر — مصري (رجل)</option>
-                          <option value="ar-EG-SalmaNeural">سلمى — مصري (سيدة)</option>
-                          <option value="ar-SA-HamedNeural">حامد — فصحى (رجل)</option>
-                          <option value="ar-SA-ZariyahNeural">زارية — فصحى (سيدة)</option>
-                        </select>
-                      </div>
-                      <p class="helper-note">تمنح باقة Azure F0 المجانية 500,000 حرف شهرياً (حوالي 2,000 سؤال كامل) وتعمل مباشرة من المتصفح.</p>
-                    </div>
-
-                    <!-- Provider Sub-Panel: Google Cloud TTS -->
-                    <div class="voice-subpanel" id="panelVoiceGcloud" style="display:none;">
-                      <div class="grid-2">
-                        <div>
-                          <label class="field-label" for="inGcloudKey">🔑 مفتاح Google Cloud TTS</label>
-                          <input type="password" id="inGcloudKey" dir="ltr" placeholder="AIza...">
-                        </div>
-                        <div>
-                          <label class="field-label" for="selGcloudVoice">🗣️ صوت WaveNet عربي</label>
-                          <select id="selGcloudVoice">
-                            <option value="ar-XA-Wavenet-B">Wavenet-B (رجل فصحى)</option>
-                            <option value="ar-XA-Wavenet-C">Wavenet-C (رجل عميق)</option>
-                            <option value="ar-XA-Wavenet-A">Wavenet-A (سيدة فصحى)</option>
-                            <option value="ar-XA-Wavenet-D">Wavenet-D (سيدة هادئة)</option>
-                          </select>
-                        </div>
-                      </div>
-                      <p class="helper-note">الباقة المجانية تمنح مليون حرف شهرياً لأصوات WaveNet عالية الجودة وتعمل مباشرة من المتصفح.</p>
-                    </div>
-
-                    <!-- Provider Sub-Panel: Record Mic & Upload MP3 -->
-                    <div class="voice-subpanel" id="panelVoiceRecord" style="display:none;">
-                      <div class="mic-recorder-box">
-                        <div class="mic-row">
-                          <div>
-                            <div class="mic-row-label">🎙️ تسجيل السؤال الحالي (<span id="micCurQLabel">س 1</span>)</div>
-                            <div class="mic-status" id="micQStatus">لم يتم التسجيل</div>
-                          </div>
-                          <div style="display:flex;gap:6px;">
-                            <button type="button" class="btn btn-blue btn-sm" id="btnRecQ">⏺️ سجل السؤال</button>
-                            <button type="button" class="btn btn-dark btn-sm" id="btnDelRecQ" style="display:none;">🗑️</button>
-                          </div>
-                        </div>
-
-                        <div class="mic-row">
-                          <div>
-                            <div class="mic-row-label">💡 تسجيل التعليل للسؤال الحالي (<span id="micCurExpLabel">س 1</span>)</div>
-                            <div class="mic-status" id="micExpStatus">لم يتم التسجيل</div>
-                          </div>
-                          <div style="display:flex;gap:6px;">
-                            <button type="button" class="btn btn-blue btn-sm" id="btnRecExp">⏺️ سجل التعليل</button>
-                            <button type="button" class="btn btn-dark btn-sm" id="btnDelRecExp" style="display:none;">🗑️</button>
-                          </div>
-                        </div>
-
-                        <div class="field" style="margin-top:4px;">
-                          <label class="file-btn">📂 أو ارفع ملفات صوت جاهزة (مثل 1_q.mp3 و 1_exp.mp3 أو 1.mp3)<input type="file" id="inVoiceFiles" accept="audio/*" multiple></label>
-                          <div class="file-info-row">
-                            <div class="file-name" id="voiceFilesInfo"></div>
-                            <button type="button" class="clear-link" id="btnClearVoiceFiles">✕ مسح الصوتيات</button>
-                          </div>
-                        </div>
-
-                        <button type="button" class="btn btn-dark btn-sm" id="btnDownloadColabTts2">📥 تحميل سكربت Colab مجاني لتوليد صوت كل الأسئلة بـ Edge-TTS</button>
-                      </div>
-                    </div>
-
-                    <!-- Instant Voice Test Buttons -->
-                    <div class="field" style="display:flex;gap:8px;flex-wrap:wrap;">
-                      <button type="button" class="btn btn-green btn-sm" id="btnTestVoice" style="flex:1;">🔊 تجربة الصوت المختار على السؤال الحالي</button>
-                      <button type="button" class="btn btn-dark btn-sm" id="btnTestBrowserVoice" style="flex:0 0 auto;">🌐 نطق فوري أوفلاين</button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </details>
+            </div>
           </div>
         </div>
-      </section>
-    </main>
 
-    <footer class="app-footer">
-      يعمل بالكامل على جهازك لحماية خصوصيتك • تُحفظ إعداداتك تلقائياً في متصفحك فقط
-    </footer>
-  </div>
+        <!-- ================================================================ -->
+        <!-- TAB 3: VOICEOVER, MUSIC, SFX & SMART TIMING                      -->
+        <!-- ================================================================ -->
+        <div id="panelAudio" role="tabpanel" aria-labelledby="tabAudio" hidden="until-found">
+          <div class="panel-inner">
+            <!-- Natural Free Arabic Voiceover -->
+            <div class="ctrl-section">
+              <div class="ctrl-section-head">
+                <h2>التعليق الصوتي الطبيعي المجاني</h2>
+                <span class="tab-count-pill" id="badgeVoice">صامت</span>
+              </div>
 
-  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+              <div class="voice-provider-grid" id="voiceProviderGrid">
+                <button type="button" class="voice-card active" data-voice="none">
+                  <strong>🔇 بدون تعليق</strong>
+                  <span>موسيقى ومؤثرات فقط</span>
+                </button>
+                <button type="button" class="voice-card" data-voice="edge">
+                  <strong>✨ Edge Neural</strong>
+                  <span>شاكر / سلمى / حامد (سيرفر أو Colab)</span>
+                </button>
+                <button type="button" class="voice-card" data-voice="gemini">
+                  <strong>🤖 Gemini 3.8 TTS</strong>
+                  <span>مباشرة بالمتصفح بمفتاح مجاني</span>
+                </button>
+                <button type="button" class="voice-card" data-voice="azure">
+                  <strong>☁️ Azure Speech F0</strong>
+                  <span>500 ألف حرف/شهر مجاناً</span>
+                </button>
+                <button type="button" class="voice-card" data-voice="google_cloud">
+                  <strong>🌐 Google Cloud</strong>
+                  <span>مليون حرف/شهر WaveNet</span>
+                </button>
+                <button type="button" class="voice-card" data-voice="record_upload">
+                  <strong>🎙️ صوتك / MP3</strong>
+                  <span>تسجيل ميكروفون أو رفع ملفات</span>
+                </button>
+              </div>
+
+              <!-- Common Voice Controls -->
+              <div id="voiceCommonControls" class="voice-common-controls" hidden>
+                <div class="field">
+                  <span class="field-label">ماذا يقرأ المعلق الصوتي؟</span>
+                  <div class="chip-grid" id="chipsVoiceScope">
+                    <button type="button" class="choice-chip active" data-val="q_exp">السؤال + التعليل</button>
+                    <button type="button" class="choice-chip" data-val="q_opts_exp">مع الاختيارات</button>
+                    <button type="button" class="choice-chip" data-val="exp_only">التعليل فقط</button>
+                    <button type="button" class="choice-chip" data-val="q_only">السؤال فقط</button>
+                  </div>
+                </div>
+
+                <div class="slider-field">
+                  <div class="slider-meta">
+                    <label for="slVoiceVol">مستوى صوت التعليق</label>
+                    <output id="valVoiceVol" for="slVoiceVol">100%</output>
+                  </div>
+                  <input type="range" id="slVoiceVol" min="0.2" max="1.4" step="0.05" value="1.0">
+                </div>
+
+                <label class="switch-row">
+                  <span>🎚️ خفض الموسيقى تلقائياً أثناء الكلام (Auto-Ducking)</span>
+                  <input type="checkbox" id="chkAutoDuck" checked>
+                </label>
+
+                <!-- Sub-panel: Edge Neural -->
+                <div class="voice-subbox" id="panelVoiceEdge" hidden>
+                  <div class="grid-2">
+                    <div class="field">
+                      <label for="selEdgeVoice">الصوت العربي</label>
+                      <select id="selEdgeVoice">
+                        <option value="ar-EG-ShakirNeural">شاكر — مصري (رجل)</option>
+                        <option value="ar-EG-SalmaNeural">سلمى — مصري (سيدة)</option>
+                        <option value="ar-SA-HamedNeural">حامد — فصحى (رجل)</option>
+                        <option value="ar-SA-ZariyahNeural">زارية — فصحى (سيدة)</option>
+                        <option value="ar-AE-HamdanNeural">حمدان — خليجي (رجل)</option>
+                        <option value="ar-SY-LaithNeural">ليث — شامي (رجل)</option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label for="selEdgeRate">سرعة القراءة</label>
+                      <select id="selEdgeRate">
+                        <option value="-15%">بطيئة (-15%)</option>
+                        <option value="-5%">هادئة (-5%)</option>
+                        <option value="+0%" selected>طبيعية (0%)</option>
+                        <option value="+10%">سريعة (+10%)</option>
+                        <option value="+20%">سريعة للريلز (+20%)</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="field">
+                    <label for="inEdgeServerUrl">رابط سيرفر Edge TTS (اختياري لـ HF Spaces)</label>
+                    <input type="url" id="inEdgeServerUrl" dir="ltr" placeholder="https://your-space.hf.space" autocorrect="off" autocapitalize="none" spellcheck="false">
+                  </div>
+                  <button type="button" class="btn btn-sm" id="btnDownloadColabTts">📥 تحميل سكربت Colab مجاني لتوليد صوت كل الأسئلة</button>
+                </div>
+
+                <!-- Sub-panel: Gemini 3.8 TTS -->
+                <div class="voice-subbox" id="panelVoiceGemini" hidden>
+                  <div class="field">
+                    <label for="inGeminiKey">مفتاح Gemini API المجاني (يُحفظ على جهازك فقط)</label>
+                    <input type="password" id="inGeminiKey" dir="ltr" placeholder="AIzaSy..." autocomplete="off">
+                  </div>
+                  <div class="grid-3">
+                    <div class="field">
+                      <label for="selGeminiVoice">الصوت</label>
+                      <select id="selGeminiVoice">
+                        <option value="Kore">Kore (متزن)</option>
+                        <option value="Orus">Orus (رجالي)</option>
+                        <option value="Puck">Puck (حيوي)</option>
+                        <option value="Charon">Charon (عميق)</option>
+                        <option value="Fenrir">Fenrir (حماسي)</option>
+                        <option value="Aoede">Aoede (نسائي)</option>
+                        <option value="Zephyr">Zephyr (ناعم)</option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label for="selGeminiStyle">اللهجة</label>
+                      <select id="selGeminiStyle">
+                        <option value="egyptian">مصري دافئ</option>
+                        <option value="msa">فصحى واضحة</option>
+                        <option value="energetic">حماسي للريلز</option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label for="selGeminiModel">النموذج</label>
+                      <select id="selGeminiModel">
+                        <option value="gemini-3.8-flash-lite-tts">3.8 Flash-Lite</option>
+                        <option value="gemini-3.8-flash-tts">3.8 Flash</option>
+                      </select>
+                    </div>
+                  </div>
+                  <p class="ctrl-hint">احصل على مفتاح مجاني من <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a> ويعمل مباشرة من المتصفح.</p>
+                </div>
+
+                <!-- Sub-panel: Azure Speech F0 -->
+                <div class="voice-subbox" id="panelVoiceAzure" hidden>
+                  <div class="grid-2">
+                    <div class="field">
+                      <label for="inAzureKey">مفتاح Azure Speech F0</label>
+                      <input type="password" id="inAzureKey" dir="ltr" placeholder="Subscription Key" autocomplete="off">
+                    </div>
+                    <div class="field">
+                      <label for="inAzureRegion">المنطقة (Region)</label>
+                      <input type="text" id="inAzureRegion" dir="ltr" value="eastus" autocorrect="off" autocapitalize="none">
+                    </div>
+                  </div>
+                  <div class="field">
+                    <label for="selAzureVoice">الصوت الرسمي</label>
+                    <select id="selAzureVoice">
+                      <option value="ar-EG-ShakirNeural">شاكر — مصري (رجل)</option>
+                      <option value="ar-EG-SalmaNeural">سلمى — مصري (سيدة)</option>
+                      <option value="ar-SA-HamedNeural">حامد — فصحى (رجل)</option>
+                      <option value="ar-SA-ZariyahNeural">زارية — فصحى (سيدة)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <!-- Sub-panel: Google Cloud TTS -->
+                <div class="voice-subbox" id="panelVoiceGcloud" hidden>
+                  <div class="grid-2">
+                    <div class="field">
+                      <label for="inGcloudKey">مفتاح Google Cloud TTS</label>
+                      <input type="password" id="inGcloudKey" dir="ltr" placeholder="AIza..." autocomplete="off">
+                    </div>
+                    <div class="field">
+                      <label for="selGcloudVoice">صوت WaveNet</label>
+                      <select id="selGcloudVoice">
+                        <option value="ar-XA-Wavenet-B">Wavenet-B (رجل)</option>
+                        <option value="ar-XA-Wavenet-C">Wavenet-C (رجل عميق)</option>
+                        <option value="ar-XA-Wavenet-A">Wavenet-A (سيدة)</option>
+                        <option value="ar-XA-Wavenet-D">Wavenet-D (سيدة هادئة)</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Sub-panel: Mic Recorder & MP3 Upload -->
+                <div class="voice-subbox" id="panelVoiceRecord" hidden>
+                  <div class="mic-row">
+                    <div>
+                      <div class="mic-row-title">السؤال الحالي (<span id="micCurQLabel">س 1</span>)</div>
+                      <div class="mic-row-status" id="micQStatus">لم يتم التسجيل</div>
+                    </div>
+                    <div style="display:flex;gap:0.35rem;">
+                      <button type="button" class="btn btn-sm btn-primary" id="btnRecQ">⏺️ سجل</button>
+                      <button type="button" class="btn btn-sm btn-danger" id="btnDelRecQ" hidden>حذف</button>
+                    </div>
+                  </div>
+
+                  <div class="mic-row">
+                    <div>
+                      <div class="mic-row-title">التعليل الحالي (<span id="micCurExpLabel">س 1</span>)</div>
+                      <div class="mic-row-status" id="micExpStatus">لم يتم التسجيل</div>
+                    </div>
+                    <div style="display:flex;gap:0.35rem;">
+                      <button type="button" class="btn btn-sm btn-primary" id="btnRecExp">⏺️ سجل</button>
+                      <button type="button" class="btn btn-sm btn-danger" id="btnDelRecExp" hidden>حذف</button>
+                    </div>
+                  </div>
+
+                  <label class="dropzone-btn">
+                    <span>📂 رفع صوتيات مرقمة (1_q.mp3 / 1_exp.mp3 / 1.mp3)</span>
+                    <input type="file" id="inVoiceFiles" accept="audio/*" multiple>
+                  </label>
+                  <div class="file-status-row">
+                    <span class="file-status-name" id="voiceFilesInfo"></span>
+                    <button type="button" class="link-clear" id="btnClearVoiceFiles">✕ مسح الصوتيات</button>
+                  </div>
+                  <button type="button" class="btn btn-sm" id="btnDownloadColabTts2">📥 تحميل سكربت Colab لتوليد صوتيات MP3</button>
+                </div>
+
+                <!-- Test Voice Buttons -->
+                <div class="grid-2">
+                  <button type="button" class="btn btn-sm btn-ok" id="btnTestVoice">🔊 تجربة الصوت المختار</button>
+                  <button type="button" class="btn btn-sm" id="btnTestBrowserVoice">🌐 نطق أوفلاين سريع</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Background Music & SFX -->
+            <div class="ctrl-section">
+              <div class="ctrl-section-head">
+                <h3>الموسيقى الخلفية والمؤثرات</h3>
+                <button type="button" class="btn btn-sm" id="btnTestAudio">🔊 تجربة</button>
+              </div>
+              <div class="chip-grid" id="chipsMusic">
+                <button type="button" class="choice-chip active" data-val="calm_piano">🎹 بيانو هادئ</button>
+                <button type="button" class="choice-chip" data-val="focus_pulse">✨ تركيز علمي</button>
+                <button type="button" class="choice-chip" data-val="study_lofi">🎧 لو-فاي</button>
+                <button type="button" class="choice-chip" data-val="none">🔇 صامت</button>
+              </div>
+
+              <label class="dropzone-btn" id="dropMusicZone">
+                <span>🎵 رفع موسيقى خاصة بك (MP3 / WAV / M4A)</span>
+                <input type="file" id="inMusicFile" accept="audio/*">
+              </label>
+              <div class="file-status-row">
+                <span class="file-status-name" id="musicInfo"></span>
+                <button type="button" class="link-clear" id="btnClearMusic">✕ إزالة الموسيقى</button>
+              </div>
+
+              <div class="grid-2">
+                <div class="slider-field">
+                  <div class="slider-meta"><label for="slMusicVol">الموسيقى</label><output id="valMusicVol" for="slMusicVol">35%</output></div>
+                  <input type="range" id="slMusicVol" min="0" max="1" step="0.05" value="0.35">
+                </div>
+                <div class="slider-field">
+                  <div class="slider-meta"><label for="slSfxVol">المؤثرات</label><output id="valSfxVol" for="slSfxVol">65%</output></div>
+                  <input type="range" id="slSfxVol" min="0" max="1" step="0.05" value="0.65">
+                </div>
+              </div>
+            </div>
+
+            <!-- Smart Pacing & Timing -->
+            <div class="ctrl-section">
+              <div class="ctrl-section-head">
+                <h3>سرعة وإيقاع العرض</h3>
+              </div>
+              <label class="switch-row">
+                <span>🧠 توقيت ذكي تلقائي للأسئلة والشروحات الطويلة</span>
+                <input type="checkbox" id="chkAutoTiming" checked>
+              </label>
+              <div class="grid-2">
+                <div class="slider-field">
+                  <div class="slider-meta"><label for="slQRead">قراءة السؤال</label><output id="valQRead" for="slQRead">3.0 ث</output></div>
+                  <input type="range" id="slQRead" min="1.5" max="8" step="0.5" value="3.0">
+                </div>
+                <div class="slider-field">
+                  <div class="slider-meta"><label for="slTimer">عدّاد التفكير</label><output id="valTimer" for="slTimer">3 ث</output></div>
+                  <input type="range" id="slTimer" min="0" max="10" step="1" value="3">
+                </div>
+                <div class="slider-field">
+                  <div class="slider-meta"><label for="slAnsHold">ثبات الإجابة</label><output id="valAnsHold" for="slAnsHold">1.5 ث</output></div>
+                  <input type="range" id="slAnsHold" min="0.5" max="4" step="0.5" value="1.5">
+                </div>
+                <div class="slider-field">
+                  <div class="slider-meta"><label for="slExpHold">مدة التفسير</label><output id="valExpHold" for="slExpHold">5.5 ث</output></div>
+                  <input type="range" id="slExpHold" min="2" max="14" step="0.5" value="5.5">
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ================================================================ -->
+        <!-- TAB 4: BRANDING, INTRO / OUTRO & WATERMARK                       -->
+        <!-- ================================================================ -->
+        <div id="panelBrand" role="tabpanel" aria-labelledby="tabBrand" hidden="until-found">
+          <div class="panel-inner">
+            <div class="ctrl-section">
+              <div class="ctrl-section-head">
+                <h2>الهوية والشريط العلوي</h2>
+              </div>
+              <div class="field">
+                <label for="inTopTitle">العنوان العلوي للفيديو</label>
+                <input type="text" id="inTopTitle" value="مراجعة ليلة الامتحان | الكيمياء" placeholder="مثال: مراجعة ليلة الامتحان">
+              </div>
+              <div class="grid-2">
+                <div class="field">
+                  <label for="inFootRight">اسم المعلم (تذييل يمين)</label>
+                  <input type="text" id="inFootRight" value="إعداد: أ/ اسم المعلم" placeholder="اتركه فارغاً لمساحة أكبر">
+                </div>
+                <div class="field">
+                  <label for="inFootCenter">اسم القناة / المنصة</label>
+                  <input type="text" id="inFootCenter" value="منصة المراجعة التعليمية" placeholder="اختياري">
+                </div>
+              </div>
+              <label class="switch-row">
+                <span>📊 إظهار شريط التقدم الرفيع بالأعلى</span>
+                <input type="checkbox" id="chkProgLine" checked>
+              </label>
+            </div>
+
+            <!-- Intro Screen -->
+            <div class="ctrl-section">
+              <label class="switch-row">
+                <span>🎬 شاشة المقدمة (Intro)</span>
+                <input type="checkbox" id="chkIntro">
+              </label>
+              <div class="grid-2">
+                <div class="field">
+                  <label for="inIntroTitle">عنوان المقدمة</label>
+                  <input type="text" id="inIntroTitle" value="مراجعة ليلة الامتحان">
+                </div>
+                <div class="field">
+                  <label for="inIntroSub">وصف المقدمة</label>
+                  <input type="text" id="inIntroSub" value="أسئلة منتقاة بالإجابات والتعليل الكامل">
+                </div>
+              </div>
+            </div>
+
+            <!-- Outro Screen -->
+            <div class="ctrl-section">
+              <label class="switch-row">
+                <span>🏁 شاشة الختام (Outro)</span>
+                <input type="checkbox" id="chkOutro">
+              </label>
+              <div class="grid-2">
+                <div class="field">
+                  <label for="inOutroTitle">عنوان الختام</label>
+                  <input type="text" id="inOutroTitle" value="مع أطيب التمنيات بالتفوق والنجاح">
+                </div>
+                <div class="field">
+                  <label for="inOutroSub">رسالة الختام</label>
+                  <input type="text" id="inOutroSub" value="اشترك في القناة وشارك الفيديو مع زملائك">
+                </div>
+              </div>
+            </div>
+
+            <!-- Logo, QR & Watermark -->
+            <div class="ctrl-section">
+              <div class="ctrl-section-head">
+                <h3>اللوجو والعلامة المائية و QR</h3>
+              </div>
+              <div class="grid-2">
+                <label class="dropzone-btn">
+                  <span>🖼️ لوجو القناة (PNG)</span>
+                  <input type="file" id="inLogoFile" accept="image/*">
+                </label>
+                <label class="dropzone-btn">
+                  <span>📱 صورة QR للختام</span>
+                  <input type="file" id="inQrFile" accept="image/*">
+                </label>
+              </div>
+              <div class="file-status-row">
+                <span class="file-status-name" id="brandFilesInfo"></span>
+                <button type="button" class="link-clear" id="btnClearBrand">✕ مسح اللوجو/QR</button>
+              </div>
+
+              <div class="field">
+                <label for="inWmText">نص علامة مائية (اختياري)</label>
+                <input type="text" id="inWmText" placeholder="مثال: اسم قناتك أو منصتك">
+              </div>
+
+              <div class="field">
+                <span class="field-label">موضع العلامة المائية</span>
+                <div class="chip-grid" id="chipsWmPos">
+                  <button type="button" class="choice-chip active" data-val="bottom-left">أسفل يسار</button>
+                  <button type="button" class="choice-chip" data-val="bottom-right">أسفل يمين</button>
+                  <button type="button" class="choice-chip" data-val="top-left">أعلى يسار</button>
+                  <button type="button" class="choice-chip" data-val="center">المنتصف</button>
+                </div>
+              </div>
+
+              <div class="slider-field">
+                <div class="slider-meta"><label for="slWmOpacity">شفافية العلامة المائية</label><output id="valWmOpacity" for="slWmOpacity">35%</output></div>
+                <input type="range" id="slWmOpacity" min="0.1" max="0.9" step="0.05" value="0.35">
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ================================================================ -->
+        <!-- TAB 5: EXPORT SUMMARY & ENGINE                                   -->
+        <!-- ================================================================ -->
+        <div id="panelExport" role="tabpanel" aria-labelledby="tabExport" hidden="until-found">
+          <div class="panel-inner">
+            <div class="ctrl-section">
+              <div class="ctrl-section-head">
+                <h2>ملخص الفيديو الجاهز للتصدير</h2>
+              </div>
+              <div class="summary-grid">
+                <div class="summary-tile">
+                  <span>عدد الأسئلة المختارة</span>
+                  <strong id="sumQCount">10 أسئلة</strong>
+                </div>
+                <div class="summary-tile">
+                  <span>المدة التقديرية</span>
+                  <strong id="sumDuration" dir="ltr" style="unicode-bidi:isolate">00:00</strong>
+                </div>
+                <div class="summary-tile">
+                  <span>المقاس والدقة</span>
+                  <strong id="sumFormat" dir="ltr" style="unicode-bidi:isolate">1280×720</strong>
+                </div>
+                <div class="summary-tile">
+                  <span>حجم النص والصوت</span>
+                  <strong id="sumMeta">تكبير ذكي • صامت</strong>
+                </div>
+              </div>
+
+              <button type="button" class="btn btn-primary btn-lg" id="btnExport" style="inline-size:100%;">
+                🎬 إنتاج وحفظ فيديو MP4 الآن
+              </button>
+              <p class="ctrl-hint">يُنتج ملف MP4 قياسي (H.264 + AAC + FastStart) متوافق 100% مع واتساب، يوتيوب، تيك توك وريلز مباشرة على جهازك بدون رفع ملفات لأي خادم.</p>
+            </div>
+
+            <div class="ctrl-section">
+              <div class="ctrl-section-head">
+                <h3>محرك التصدير</h3>
+              </div>
+              <div class="chip-grid" id="chipsEngineMode">
+                <button type="button" class="choice-chip active" data-val="browser">⚡ محرك المتصفح السريع (مجاني بلا حدود)</button>
+                <button type="button" class="choice-chip" data-val="server">🖥️ سيرفر Playwright + FFmpeg</button>
+              </div>
+              <div class="field" id="serverUrlWrap" hidden>
+                <label for="inServerUrl">رابط السيرفر (اتركه فارغاً إن كنت على نفس السيرفر)</label>
+                <input type="url" id="inServerUrl" dir="ltr" placeholder="https://your-space.hf.space" autocorrect="off" autocapitalize="none" spellcheck="false">
+              </div>
+            </div>
+
+            <div class="ctrl-section">
+              <div class="ctrl-section-head">
+                <h3>النسخ الاحتياطي للإعدادات</h3>
+              </div>
+              <div class="grid-2">
+                <button type="button" class="btn btn-sm" id="btnExportTabSave">💾 حفظ على الجهاز</button>
+                <button type="button" class="btn btn-sm" id="btnExportTabPreset">📤 تنزيل JSON</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- ====================================================================== -->
+  <!-- 3. NATIVE <dialog> MODALS (Modern Web Guidance: dialog)                -->
+  <!-- ====================================================================== -->
+  <dialog id="fullscreenDialog" class="studio-dialog" closedby="any" aria-labelledby="fsDialogTitle">
+    <div class="dialog-head">
+      <h1 id="fsDialogTitle">معاينة الإطار بالحجم الكامل</h1>
+      <form method="dialog">
+        <button type="submit" class="btn btn-sm" autofocus>إغلاق</button>
+      </form>
+    </div>
+    <div class="dialog-body">
+      <div class="fs-canvas-stage">
+        <canvas id="fullscreenCanvas" width="1280" height="720" aria-label="عرض الإطار بدقته الكاملة"></canvas>
+      </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;">
+        <span class="ctrl-hint" id="fsMetaText"></span>
+        <div style="display:flex;gap:0.45rem;">
+          <button type="button" class="btn btn-sm" id="btnFsPrev">السابق</button>
+          <button type="button" class="btn btn-sm" id="btnFsNext">التالي</button>
+          <button type="button" class="btn btn-sm btn-primary" id="btnFsPng">📸 حفظ PNG</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="guideDialog" class="studio-dialog" closedby="any" aria-labelledby="guideDialogTitle" style="max-inline-size:min(94vw,640px);">
+    <div class="dialog-head">
+      <h1 id="guideDialogTitle">دليل تنسيق الأسئلة واختصارات لوحة المفاتيح</h1>
+      <form method="dialog">
+        <button type="submit" class="btn btn-sm" autofocus>إغلاق</button>
+      </form>
+    </div>
+    <div class="dialog-body">
+      <div class="field">
+        <div class="ctrl-section-head">
+          <span class="field-label">القالب المعتمد للصق السريع</span>
+          <button type="button" class="btn btn-sm btn-primary" id="btnGuideCopy">📋 نسخ القالب</button>
+        </div>
+        <pre class="code-block" id="templatePreview"></pre>
+      </div>
+      <div class="field">
+        <span class="field-label">اختصارات سريعة في الاستوديو</span>
+        <ul class="kbd-list">
+          <li><span>تشغيل / إيقاف المعاينة</span><kbd>Space</kbd></li>
+          <li><span>السؤال التالي / السابق</span><span><kbd>←</kbd> <kbd>→</kbd></span></li>
+          <li><span>معاينة بملء الشاشة</span><kbd>F</kbd></li>
+          <li><span>حفظ الإعدادات</span><kbd>Ctrl+S</kbd></li>
+        </ul>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Centralized Live Region Toast -->
+  <div class="studio-toast" id="toast" role="status" aria-live="polite" hidden></div>
 
   <script type="module" src="js/app.js"></script>
 </body>

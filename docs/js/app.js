@@ -1,11 +1,13 @@
-// Main Application Controller for Quiz Video Studio
-// Supports:
-//  - Main Pro Mode (100% preserved) + Separate Easy Mode (3-step, fixed max-text preset)
-//  - All Free Natural Arabic Voiceover Options (Edge Neural, Gemini 3.8 TTS, Azure F0, Google Cloud, Mic/MP3, Offline Preview)
-//  - Real Browser-Native MP4 (H.264 + AAC + FastStart) + Optional Docker Server Engine
+// Quiz Video Studio v2 — Brand-New Unified Studio Controller
+// Features:
+//  - Smart Max-Fit Typography Engine (always largest safe text size in every video)
+//  - Dual Question Authoring (Bulk Text + Interactive Visual Question Card Builder)
+//  - Live 5-Phase Stage Inspector, Interactive Scrubber, Filmstrip Deck & Fullscreen Dialog
+//  - All 6 Free Natural Arabic Voiceover Engines (Edge Neural, Gemini 3.8, Azure F0, Google Cloud, Mic/MP3, Offline Preview)
+//  - Browser-Native MP4 (WebCodecs H.264 + AAC/Opus + FastStart) & Optional Playwright+FFmpeg Server Engine
 
 import { SAMPLES, QUESTION_TEMPLATE } from "./samples.js";
-import { parseQuestionsText, toEngDigits } from "./parser.js";
+import { parseQuestionsText, serializeQuestionsToText, splitIntoStructuredCards, toEngDigits } from "./parser.js";
 import {
   buildFullSoundtrack,
   decodeCustomMusicFile,
@@ -34,26 +36,14 @@ import {
   synthesizeTextSegment
 } from "./tts.js";
 
-const STORAGE_KEY = "quiz_video_studio_public_v2";
+const STORAGE_KEY = "quiz_video_studio_v3";
+const COLOR_SCHEME_KEY = "studio-color-scheme";
 const $ = (id) => document.getElementById(id);
 
-const EASY_FIXED_PRESET = {
-  answerMode: "lift",
-  fontFamily: "Cairo",
-  pattern: "none",
-  timerStyle: "ring",
-  transition: "fade",
-  qSize: 46,
-  optSize: 34,
-  expSize: 30,
-  highlightKw: true,
-  useCustomColors: false,
-  autoTiming: true,
-  showProgressLine: true
-};
-
 const STATE = {
-  uiMode: "pro", // "pro" | "easy"
+  editorMode: "bulk", // "bulk" | "visual"
+  previewScene: "question", // "question" | "intro" | "outro"
+  previewPhase: "final", // "q_only" | "opts" | "timer" | "reveal" | "final"
   answerMode: "lift",
   expLayout: "box",
   theme: "navy_gold",
@@ -65,27 +55,25 @@ const STATE = {
   transition: "fade",
   wmPos: "bottom-left",
   engineMode: "browser",
-  previewScene: "question", // "question" | "intro" | "outro"
-  voiceProvider: "none", // "none" | "edge" | "gemini" | "azure" | "google_cloud" | "record_upload"
-  voiceScope: "q_exp" // "q_exp" | "q_opts_exp" | "exp_only" | "q_only"
+  voiceProvider: "none",
+  voiceScope: "q_exp"
 };
 
-let PRO_SNAPSHOT = null;
 let PARSED_QS = [];
 let CUR_IDX = 0;
 let CUSTOM_MUSIC_PCM = null;
 let ASSETS = {
   logoImg: null,
   qrImg: null,
-  diagramMap: new Map()
+  diagramMap: new Map(), // Map<qNum, HTMLImageElement>
+  diagramUrlMap: new Map() // Map<qNum, objectURL for visual editor thumb>
 };
 
-// Per-question recorded & uploaded audio maps: Map<qNum, { q?: {pcm, duration}, exp?: {pcm, duration}, full?: {pcm, duration} }>
 const RECORDED_VOICE_MAP = new Map();
 const UPLOADED_VOICE_MAP = new Map();
 
 let ACTIVE_RECORDER = null;
-let ACTIVE_REC_TARGET = null; // { qNum, part: "q" | "exp" }
+let ACTIVE_REC_TARGET = null;
 
 let ANIM_RAF = null;
 let IS_PLAYING_PREVIEW = false;
@@ -96,6 +84,21 @@ let LAST_VIDEO_BLOB = null;
 let LAST_VIDEO_NAME = "quiz_video.mp4";
 let SAVE_TIMER = null;
 let RENDER_RAF = null;
+let BROWSER_CAPS = null;
+let CUR_SINGLE_TIMELINE = null;
+let SCRUB_TRANS_A = null;
+let SCRUB_TRANS_B = null;
+
+const VOICE_LABELS = {
+  none: "صامت",
+  edge: "Edge Neural",
+  gemini: "Gemini 3.8",
+  azure: "Azure F0",
+  google_cloud: "Google Cloud",
+  record_upload: "صوتك / MP3"
+};
+
+const LETTERS = ["أ", "ب", "ج", "د", "ه"];
 
 function fmtMMSS(sec) {
   const s = Math.max(0, Math.round(sec || 0));
@@ -107,10 +110,10 @@ function fmtMMSS(sec) {
 function showToast(msg) {
   const t = $("toast");
   t.textContent = msg;
-  t.style.display = "block";
+  t.hidden = false;
   clearTimeout(window._toastTimer);
   window._toastTimer = setTimeout(() => {
-    t.style.display = "none";
+    t.hidden = true;
   }, 2900);
 }
 
@@ -119,10 +122,7 @@ function loadImageFile(file) {
     if (!file) return resolve(null);
     const url = URL.createObjectURL(file);
     const img = new Image();
-    img.onload = () => {
-      URL.revokeObjectURL(url);
-      resolve(img);
-    };
+    img.onload = () => resolve({ img, url });
     img.onerror = () => {
       URL.revokeObjectURL(url);
       reject(new Error("تعذر قراءة الصورة"));
@@ -130,6 +130,152 @@ function loadImageFile(file) {
     img.src = url;
   });
 }
+
+// =========================================================================
+// 1. MODERN WEB PLATFORM ENHANCEMENTS (Dark-Mode Toggle, Dialog, Popover, Tabs)
+// =========================================================================
+
+// Two-state comfort theme toggle (follows Modern Web Guidance dark-mode-toggle)
+function initStudioThemeToggle() {
+  const meta = document.querySelector('meta[name="color-scheme"]');
+  const sysDark = window.matchMedia("(prefers-color-scheme: dark)");
+
+  const applyMeta = (val) => {
+    meta.content = val === "light" || val === "dark" ? val : "light dark";
+  };
+
+  $("btnThemeToggle").addEventListener("click", () => {
+    let stored = null;
+    try { stored = localStorage.getItem(COLOR_SCHEME_KEY); } catch (_) {}
+    const sysScheme = sysDark.matches ? "dark" : "light";
+    const rendered = stored === "light" || stored === "dark" ? stored : sysScheme;
+    const target = rendered === "dark" ? "light" : "dark";
+
+    if (target === sysScheme) {
+      try { localStorage.removeItem(COLOR_SCHEME_KEY); } catch (_) {}
+      applyMeta("light dark");
+    } else {
+      try { localStorage.setItem(COLOR_SCHEME_KEY, target); } catch (_) {}
+      applyMeta(target);
+    }
+  });
+
+  window.addEventListener("storage", (e) => {
+    if (e.key === COLOR_SCHEME_KEY) applyMeta(e.newValue);
+  });
+}
+
+// Fallback for <dialog closedby="any"> where unsupported (e.g., Safari)
+function initDialogFallbacks() {
+  if (!("closedBy" in HTMLDialogElement.prototype)) {
+    const isOutside = (e, dialog) => {
+      const r = dialog.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    document.querySelectorAll('dialog[closedby="any"]').forEach((dialog) => {
+      let pressedOutside = false;
+      dialog.addEventListener("pointerdown", (e) => {
+        pressedOutside = isOutside(e, dialog);
+      });
+      dialog.addEventListener("pointerup", (e) => {
+        if (pressedOutside && isOutside(e, dialog)) dialog.close();
+      });
+    });
+  }
+}
+
+// Popover feature-detection & anchor-positioning fallback for #studioMoreMenu
+function initPopoverMenu() {
+  if (!Object.hasOwn(HTMLElement.prototype, "popover")) {
+    import("https://unpkg.com/@oddbird/popover-polyfill@latest/dist/popover.min.js").catch(() => {});
+  }
+
+  const trigger = $("btnMoreMenu");
+  const menu = $("studioMoreMenu");
+  if (!trigger || !menu) return;
+
+  const positionFallback = () => {
+    if (CSS.supports("position-area", "block-end")) return;
+    const tr = trigger.getBoundingClientRect();
+    const mw = menu.offsetWidth || 225;
+    const left = Math.max(8, Math.min(window.innerWidth - mw - 8, tr.left));
+    const top = Math.min(window.innerHeight - (menu.offsetHeight || 220) - 8, tr.bottom + 6);
+    menu.style.left = `${left}px`;
+    menu.style.top = `${top}px`;
+  };
+
+  menu.addEventListener("toggle", (e) => {
+    const opened = e.newState === "open";
+    trigger.setAttribute("aria-expanded", String(opened));
+    if (opened) positionFallback();
+  });
+
+  menu.querySelectorAll("button").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (typeof menu.hidePopover === "function") {
+        try { menu.hidePopover(); } catch (_) {}
+      }
+    });
+  });
+}
+
+// Accessible 5-Tab Inspector with RTL keyboard navigation & find-in-page beforematch
+function initInspectorTabs() {
+  const tablist = document.querySelector(".inspector-tabs");
+  const tabs = Array.from(tablist.querySelectorAll('[role="tab"]'));
+  const panels = tabs.map((t) => $(t.dataset.panel));
+
+  function activateTab(targetTab, { moveFocus = false } = {}) {
+    tabs.forEach((tab, idx) => {
+      const active = tab === targetTab;
+      tab.setAttribute("aria-selected", String(active));
+      tab.tabIndex = active ? 0 : -1;
+      const panel = panels[idx];
+      if (panel) {
+        if (active) {
+          panel.removeAttribute("hidden");
+        } else {
+          panel.hidden = "until-found";
+        }
+      }
+    });
+    targetTab.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (moveFocus) targetTab.focus();
+  }
+
+  tabs.forEach((tab) => {
+    tab.addEventListener("click", () => activateTab(tab));
+  });
+
+  tablist.addEventListener("keydown", (e) => {
+    const idx = tabs.indexOf(document.activeElement);
+    if (idx < 0) return;
+    // In RTL, ArrowLeft advances forward (next tab), ArrowRight goes back
+    let next = -1;
+    if (e.key === "ArrowLeft") next = (idx + 1) % tabs.length;
+    else if (e.key === "ArrowRight") next = (idx - 1 + tabs.length) % tabs.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = tabs.length - 1;
+    if (next >= 0) {
+      e.preventDefault();
+      activateTab(tabs[next], { moveFocus: true });
+    }
+  });
+
+  // Auto-open hidden="until-found" tab panel on browser Find-in-Page
+  panels.forEach((panel, idx) => {
+    panel?.addEventListener("beforematch", () => activateTab(tabs[idx]));
+  });
+
+  window._selectStudioTab = (panelId) => {
+    const t = tabs.find((x) => x.dataset.panel === panelId);
+    if (t) activateTab(t);
+  };
+}
+
+// =========================================================================
+// 2. CONFIGURATION, QUESTIONS & METRICS
+// =========================================================================
 
 function getSelectedQuestions() {
   if (!PARSED_QS.length) return [];
@@ -163,13 +309,12 @@ function getVoiceConfig() {
 }
 
 function buildConfig() {
-  const isEasy = STATE.uiMode === "easy";
   return {
-    answerMode: isEasy ? EASY_FIXED_PRESET.answerMode : STATE.answerMode,
+    answerMode: STATE.answerMode,
     expLayout: STATE.expLayout,
-    highlightKw: isEasy ? EASY_FIXED_PRESET.highlightKw : $("chkHlKw").checked,
+    highlightKw: $("chkHlKw").checked,
     theme: STATE.theme,
-    useCustomColors: isEasy ? false : $("chkCustomColors").checked,
+    useCustomColors: $("chkCustomColors").checked,
     customBg: $("colBg").value,
     customAccent: $("colAccent").value,
     customText: $("colText").value,
@@ -180,26 +325,28 @@ function buildConfig() {
     sfxVol: parseFloat($("slSfxVol").value),
     voiceVol: parseFloat($("slVoiceVol").value),
     autoDucking: $("chkAutoDuck").checked,
-    autoTiming: isEasy ? true : $("chkAutoTiming").checked,
+    autoTiming: $("chkAutoTiming").checked,
     qReadSec: parseFloat($("slQRead").value),
     optStepSec: 0.40,
     timerSec: parseInt($("slTimer").value, 10),
     ansHoldSec: parseFloat($("slAnsHold").value),
     expHoldSec: parseFloat($("slExpHold").value),
     sizeKey: STATE.sizeKey,
-    fontFamily: isEasy ? EASY_FIXED_PRESET.fontFamily : STATE.fontFamily,
-    qSize: isEasy ? EASY_FIXED_PRESET.qSize : parseInt($("slQSize").value, 10),
-    optSize: isEasy ? EASY_FIXED_PRESET.optSize : parseInt($("slOptSize").value, 10),
-    expSize: isEasy ? EASY_FIXED_PRESET.expSize : parseInt($("slExpSize").value, 10),
-    lineHeight: isEasy ? 1.48 : 1.52,
-    pattern: isEasy ? EASY_FIXED_PRESET.pattern : STATE.pattern,
-    timerStyle: isEasy ? EASY_FIXED_PRESET.timerStyle : STATE.timerStyle,
-    transition: isEasy ? EASY_FIXED_PRESET.transition : STATE.transition,
+    fontFamily: STATE.fontFamily,
+    autoMaxText: $("chkAutoMaxText").checked,
+    textScale: parseFloat($("slTextScale").value),
+    qSize: parseInt($("slQSize").value, 10),
+    optSize: parseInt($("slOptSize").value, 10),
+    expSize: parseInt($("slExpSize").value, 10),
+    lineHeight: 1.46,
+    pattern: STATE.pattern,
+    timerStyle: STATE.timerStyle,
+    transition: STATE.transition,
     totalDisplay: parseInt($("inTotalDisp").value, 10) || 0,
     topTitle: $("inTopTitle").value.trim() || "مراجعة ليلة الامتحان",
     footRight: $("inFootRight").value.trim(),
     footCenter: $("inFootCenter").value.trim(),
-    showProgressLine: isEasy ? true : $("chkProgLine").checked,
+    showProgressLine: $("chkProgLine").checked,
     enableIntro: $("chkIntro").checked,
     introTitle: $("inIntroTitle").value.trim() || $("inTopTitle").value.trim() || "مراجعة ليلة الامتحان",
     introSub: $("inIntroSub").value.trim(),
@@ -212,17 +359,6 @@ function buildConfig() {
     wmPos: STATE.wmPos,
     wmOpacity: parseFloat($("slWmOpacity").value)
   };
-}
-
-function updateEstimatedDuration() {
-  const sel = getSelectedQuestions();
-  if (!sel.length) {
-    $("estDuration").innerHTML = "⏱️ المدة المتوقعة: <b>00:00</b>";
-    return;
-  }
-  const activeVoiceMap = STATE.voiceProvider === "record_upload" ? buildLocalVoiceMap(sel) : null;
-  const tl = buildTimeline(buildConfig(), sel, activeVoiceMap);
-  $("estDuration").innerHTML = `⏱️ المدة المتوقعة (${sel.length} سؤال): <b dir="ltr" style="unicode-bidi:isolate">${fmtMMSS(tl.totalSec)}</b>`;
 }
 
 function buildLocalVoiceMap(questions) {
@@ -239,6 +375,111 @@ function buildLocalVoiceMap(questions) {
   return map;
 }
 
+function updateSummaryMetrics() {
+  const sel = getSelectedQuestions();
+  const cfg = buildConfig();
+  const [w, h] = SIZE_DIMS[cfg.sizeKey] || [1280, 720];
+  const ratioLabel = w > h ? "16:9" : w < h ? "9:16" : "1:1";
+
+  $("topQCount").textContent = String(sel.length);
+  $("tabBadgeQ").textContent = String(PARSED_QS.length);
+  $("topSizeBadge").textContent = `${w}×${h}`;
+  $("canvasDimsReadout").textContent = `${w} × ${h} (${ratioLabel})`;
+
+  let durStr = "00:00";
+  if (sel.length) {
+    const localVoice = STATE.voiceProvider === "record_upload" ? buildLocalVoiceMap(sel) : null;
+    const tl = buildTimeline(cfg, sel, localVoice);
+    durStr = fmtMMSS(tl.totalSec);
+  }
+  $("topDuration").innerHTML = `<strong>${durStr}</strong>`;
+
+  // Export tab summary tiles
+  $("sumQCount").textContent = sel.length === 1 ? "سؤال واحد" : `${sel.length} سؤال`;
+  $("sumDuration").textContent = durStr;
+  $("sumFormat").textContent = `${w}×${h} (${ratioLabel})`;
+  const textModeTxt = cfg.autoMaxText ? `تكبير ذكي ${Math.round(cfg.textScale * 100)}%` : "خط يدوي";
+  const voiceTxt = VOICE_LABELS[STATE.voiceProvider] || "صامت";
+  $("sumMeta").textContent = `${textModeTxt} • ${voiceTxt}`;
+}
+
+// =========================================================================
+// 3. LIVE STAGE RENDERING, 5-PHASE INSPECTOR, SCRUBBER & FULLSCREEN
+// =========================================================================
+
+function getFallbackQuestion() {
+  return {
+    num: 1,
+    topic: "",
+    questionRaw: "الصق أسئلتك أو أضف سؤالاً من تبويب «الأسئلة» للمعاينة الفورية...",
+    options: [
+      { letter: "أ", raw: "الاختيار الأول" },
+      { letter: "ب", raw: "الإجابة الصحيحة" },
+      { letter: "ج", raw: "الاختيار الثالث" }
+    ],
+    correctIndex: 1,
+    correctLetter: "ب",
+    expRaw: "هنا يظهر التعليل والتفسير العلمي بأكبر حجم خط واضح تلقائياً داخل الشاشة.",
+    cards: [{ kind: "core", icon: "💡", title: "الفكرة الأساسية", raw: "هنا يظهر التعليل والتفسير العلمي بأكبر حجم خط واضح تلقائياً داخل الشاشة." }]
+  };
+}
+
+function buildPhaseState(q, cfg, phaseKey) {
+  const lifted = cfg.answerMode === "lift";
+  if (phaseKey === "q_only") {
+    return {
+      phase: 0.4,
+      visibleOpts: 0,
+      revealAnswer: false,
+      liftedStage: false,
+      showExp: false,
+      timerNum: 0
+    };
+  }
+  if (phaseKey === "opts") {
+    return {
+      phase: 1.0,
+      visibleOpts: q.options.length,
+      revealAnswer: false,
+      liftedStage: false,
+      showExp: false,
+      timerNum: 0
+    };
+  }
+  if (phaseKey === "timer") {
+    return {
+      phase: 1.4,
+      visibleOpts: q.options.length,
+      revealAnswer: false,
+      liftedStage: false,
+      showExp: false,
+      timerNum: Math.max(1, cfg.timerSec || 3),
+      timerFrac: 0.66
+    };
+  }
+  if (phaseKey === "reveal") {
+    return {
+      phase: 1.8,
+      visibleOpts: q.options.length,
+      revealAnswer: true,
+      liftedStage: false,
+      showExp: false,
+      timerNum: 0
+    };
+  }
+  // Default: "final" (Answer + Explanation)
+  return {
+    phase: 2.2,
+    visibleOpts: q.options.length,
+    revealAnswer: true,
+    liftedStage: lifted,
+    liftP: 1.0,
+    showExp: !!q.expRaw,
+    expAlpha: 1.0,
+    timerNum: 0
+  };
+}
+
 function scheduleCanvasRender() {
   if (IS_PLAYING_PREVIEW) return;
   if (RENDER_RAF) cancelAnimationFrame(RENDER_RAF);
@@ -246,6 +487,27 @@ function scheduleCanvasRender() {
     RENDER_RAF = null;
     renderStaticPreview();
   });
+}
+
+function updateScrubberBoundsForCurrentQ() {
+  const q = PARSED_QS[CUR_IDX] || getFallbackQuestion();
+  const cfg = buildConfig();
+  const singleCfg = { ...cfg, enableIntro: false, enableOutro: false, transition: "none" };
+  const localVoice = STATE.voiceProvider === "record_upload" ? buildLocalVoiceMap([q]) : null;
+  CUR_SINGLE_TIMELINE = buildTimeline(singleCfg, [q], localVoice);
+  const totalSec = Math.max(0.5, CUR_SINGLE_TIMELINE.totalSec);
+  $("scrubTotalTime").textContent = fmtMMSS(totalSec);
+
+  const phaseFrac = {
+    q_only: 0.08,
+    opts: 0.32,
+    timer: 0.50,
+    reveal: 0.65,
+    final: 0.98
+  }[STATE.previewPhase] ?? 0.98;
+
+  $("stageScrubber").value = String(Math.round(phaseFrac * 100));
+  $("scrubCurTime").textContent = fmtMMSS(totalSec * phaseFrac);
 }
 
 function renderStaticPreview() {
@@ -267,30 +529,19 @@ function renderStaticPreview() {
       kind: STATE.previewScene,
       phase: 1.0
     });
-    updateEstimatedDuration();
+    $("maxFitReadout").textContent = STATE.previewScene === "intro"
+      ? "🎬 شاشة المقدمة — تكبير تلقائي للعنوان والوصف"
+      : "🏁 شاشة الختام — تكبير تلقائي للرسالة ورمز QR";
+    syncFullscreenCanvasIfOpen();
+    updateSummaryMetrics();
     return;
   }
 
-  const fallbackQ = {
-    num: 1,
-    topic: "",
-    questionRaw: "الصق أسئلتك أو اختر نموذجاً جاهزاً للمعاينة...",
-    options: [
-      { letter: "أ", raw: "الاختيار الأول" },
-      { letter: "ب", raw: "الإجابة الصحيحة" },
-      { letter: "ج", raw: "الاختيار الثالث" }
-    ],
-    correctIndex: 1,
-    correctLetter: "ب",
-    expRaw: "هنا يظهر التعليل والتفسير العلمي المنظم بوضوح تام.",
-    cards: [{ kind: "core", icon: "💡", title: "الفكرة الأساسية", raw: "هنا يظهر التعليل والتفسير العلمي المنظم بوضوح تام." }]
-  };
-
-  const q = PARSED_QS[CUR_IDX] || fallbackQ;
+  const q = PARSED_QS[CUR_IDX] || getFallbackQuestion();
   const totalQ = PARSED_QS.length || 1;
-  const lifted = cfg.answerMode === "lift";
+  const st = buildPhaseState(q, cfg, STATE.previewPhase);
 
-  drawQuizFrame(ctx, {
+  const metrics = drawQuizFrame(ctx, {
     width,
     height,
     cfg,
@@ -298,528 +549,84 @@ function renderStaticPreview() {
     qIndex: Math.min(CUR_IDX, totalQ - 1),
     totalQ,
     assets: ASSETS,
-    state: {
-      phase: 1.0,
-      visibleOpts: q.options.length,
-      revealAnswer: true,
-      liftedStage: lifted,
-      liftP: 1.0,
-      showExp: !!q.expRaw,
-      expAlpha: 1.0,
-      timerNum: 0
-    }
+    state: st
   });
-  updateEstimatedDuration();
+
+  if (metrics) {
+    const modeLabel = cfg.autoMaxText ? "✨ تكبير ذكي" : "📏 خط يدوي";
+    const expPart = st.showExp && q.expRaw ? ` • الشرح ${metrics.expFs}px` : "";
+    $("maxFitReadout").textContent = `${modeLabel}: السؤال ${metrics.qFs}px • الاختيارات ${metrics.optFs}px${expPart} (ملء الشاشة ${metrics.fillPct}%)`;
+  }
+
+  updateScrubberBoundsForCurrentQ();
+  syncFullscreenCanvasIfOpen();
+  updateSummaryMetrics();
   updateMicStatusUI();
 }
 
-// =========================================================================
-// EASY MODE <-> PRO MODE SWITCHER (Keeps Main Pro UI 100% Intact!)
-// =========================================================================
-
-function syncEasyControlsFromMaster() {
-  $("easyQuestions").value = $("inQuestions").value;
-  $("easyQFrom").value = $("inQFrom").value;
-  $("easyQTo").value = $("inQTo").value;
-  $("easyTopTitle").value = $("inTopTitle").value;
-  $("easyTeacherName").value = $("inFootRight").value;
-  $("easyIntroOutro").checked = $("chkIntro").checked || $("chkOutro").checked;
-  $("easyBadgeQ").textContent = $("badgeQ").textContent;
-
-  // Format cards
-  $("easyFormatGrid").querySelectorAll(".easy-card-btn").forEach((b) => {
-    const isMatch =
-      b.dataset.size === STATE.sizeKey ||
-      (b.dataset.size === "1280x720" && STATE.sizeKey === "1920x1080") ||
-      (b.dataset.size === "720x1280" && STATE.sizeKey === "1080x1920");
-    b.classList.toggle("active", isMatch);
-  });
-
-  // Theme swatches
-  $("easyThemeSwatches").querySelectorAll(".swatch").forEach((s) => {
-    s.classList.toggle("active", s.dataset.val === STATE.theme);
-  });
-
-  // Exp layout chips
-  $("easyExpChips").querySelectorAll(".chip").forEach((c) => {
-    c.classList.toggle("active", c.dataset.val === STATE.expLayout);
-  });
-
-  // Music chips
-  $("easyMusicChips").querySelectorAll(".chip").forEach((c) => {
-    c.classList.toggle("active", c.dataset.val === STATE.musicStyle);
-  });
-}
-
-function setUiMode(mode, { announce = false } = {}) {
-  const target = mode === "easy" ? "easy" : "pro";
-  if (target === "easy" && STATE.uiMode !== "easy") {
-    // Snapshot Pro-specific fine controls before switching to Easy Mode
-    PRO_SNAPSHOT = {
-      qSize: $("slQSize").value,
-      optSize: $("slOptSize").value,
-      expSize: $("slExpSize").value,
-      answerMode: STATE.answerMode,
-      fontFamily: STATE.fontFamily,
-      pattern: STATE.pattern,
-      timerStyle: STATE.timerStyle,
-      transition: STATE.transition,
-      chkHlKw: $("chkHlKw").checked,
-      chkCustomColors: $("chkCustomColors").checked
-    };
-  } else if (target === "pro" && STATE.uiMode === "easy" && PRO_SNAPSHOT) {
-    // Restore Pro fine controls untouched
-    $("slQSize").value = PRO_SNAPSHOT.qSize;
-    $("slOptSize").value = PRO_SNAPSHOT.optSize;
-    $("slExpSize").value = PRO_SNAPSHOT.expSize;
-    STATE.answerMode = PRO_SNAPSHOT.answerMode;
-    STATE.fontFamily = PRO_SNAPSHOT.fontFamily;
-    STATE.pattern = PRO_SNAPSHOT.pattern;
-    STATE.timerStyle = PRO_SNAPSHOT.timerStyle;
-    STATE.transition = PRO_SNAPSHOT.transition;
-    $("chkHlKw").checked = PRO_SNAPSHOT.chkHlKw;
-    $("chkCustomColors").checked = PRO_SNAPSHOT.chkCustomColors;
-    SLIDER_MAP.forEach(([slId, valId, fmt]) => { $(valId).textContent = fmt($(slId).value); });
-    setChipActive("chipsAnswerMode", STATE.answerMode);
-    setChipActive("chipsFont", STATE.fontFamily);
-    setChipActive("chipsPattern", STATE.pattern);
-    setChipActive("chipsTimerStyle", STATE.timerStyle);
-    setChipActive("chipsTrans", STATE.transition);
+function syncFullscreenCanvasIfOpen() {
+  const dlg = $("fullscreenDialog");
+  if (!dlg || !dlg.open) return;
+  const src = $("previewCanvas");
+  const dst = $("fullscreenCanvas");
+  if (dst.width !== src.width || dst.height !== src.height) {
+    dst.width = src.width;
+    dst.height = src.height;
   }
-
-  STATE.uiMode = target;
-  const isEasy = target === "easy";
-
-  $("tabModePro").classList.toggle("active", !isEasy);
-  $("tabModePro").setAttribute("aria-selected", String(!isEasy));
-  $("tabModeEasy").classList.toggle("active", isEasy);
-  $("tabModeEasy").setAttribute("aria-selected", String(isEasy));
-
-  $("easyWorkspace").style.display = isEasy ? "block" : "none";
-  $("proWorkspace").style.display = isEasy ? "none" : "block";
-
-  // Mount the shared Voiceover panel into the active workspace slot (zero duplicate IDs!)
-  const voicePanel = $("sharedVoicePanel");
-  if (isEasy) {
-    $("easyVoiceSlot").appendChild(voicePanel);
-    syncEasyControlsFromMaster();
-    $("modeHint").textContent = "الوضع السهل: خط كبير تلقائي (46/34/30) وإعدادات مرتبة جاهزة في 3 خطوات";
-    if (announce) showToast("⚡ تم تفعيل الواجهة السهلة بأكبر حجم خط وإعدادات جاهزة");
-  } else {
-    $("proVoiceSlot").appendChild(voicePanel);
-    $("modeHint").textContent = "الواجهة الرئيسية: تحكم كامل في كل تفصيلة من الخطوط والألوان والتوقيت والصوت";
-    if (announce) showToast("🎛️ تم الرجوع إلى الواجهة الرئيسية الكاملة");
-  }
-
-  scheduleCanvasRender();
-  scheduleAutoSave();
-}
-
-$("tabModePro").addEventListener("click", () => setUiMode("pro", { announce: true }));
-$("tabModeEasy").addEventListener("click", () => setUiMode("easy", { announce: true }));
-$("btnEasyGoPro").addEventListener("click", () => setUiMode("pro", { announce: true }));
-
-// Easy Mode Control Bindings (Two-way sync with Master Pro Controls)
-$("easyQuestions").addEventListener("input", () => {
-  $("inQuestions").value = $("easyQuestions").value;
-  refreshParsed();
-});
-
-$("easyQFrom").addEventListener("input", () => {
-  $("inQFrom").value = $("easyQFrom").value;
-  scheduleCanvasRender();
-});
-
-$("easyQTo").addEventListener("input", () => {
-  $("inQTo").value = $("easyQTo").value;
-  scheduleCanvasRender();
-});
-
-$("easyTopTitle").addEventListener("input", () => {
-  $("inTopTitle").value = $("easyTopTitle").value;
-  $("inIntroTitle").value = $("easyTopTitle").value || "مراجعة ليلة الامتحان";
-  scheduleCanvasRender();
-  scheduleAutoSave();
-});
-
-$("easyTeacherName").addEventListener("input", () => {
-  $("inFootRight").value = $("easyTeacherName").value;
-  scheduleCanvasRender();
-  scheduleAutoSave();
-});
-
-$("easyIntroOutro").addEventListener("change", () => {
-  const on = $("easyIntroOutro").checked;
-  $("chkIntro").checked = on;
-  $("chkOutro").checked = on;
-  scheduleCanvasRender();
-  scheduleAutoSave();
-});
-
-$("easyFormatGrid").querySelectorAll(".easy-card-btn").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    STATE.sizeKey = btn.dataset.size;
-    setChipActive("chipsSize", STATE.sizeKey);
-    $("badgeSize").textContent = STATE.sizeKey;
-    syncEasyControlsFromMaster();
-    scheduleCanvasRender();
-    scheduleAutoSave();
-  });
-});
-
-$("easyThemeSwatches").querySelectorAll(".swatch").forEach((sw) => {
-  sw.addEventListener("click", () => {
-    STATE.theme = sw.dataset.val;
-    setChipActive("themeSwatches", STATE.theme);
-    $("chkCustomColors").checked = false;
-    syncEasyControlsFromMaster();
-    scheduleCanvasRender();
-    scheduleAutoSave();
-  });
-});
-
-$("easyExpChips").querySelectorAll(".chip").forEach((c) => {
-  c.addEventListener("click", () => {
-    STATE.expLayout = c.dataset.val;
-    setChipActive("chipsExpLayout", STATE.expLayout);
-    syncEasyControlsFromMaster();
-    scheduleCanvasRender();
-    scheduleAutoSave();
-  });
-});
-
-$("easyMusicChips").querySelectorAll(".chip").forEach((c) => {
-  c.addEventListener("click", () => {
-    STATE.musicStyle = c.dataset.val;
-    setChipActive("chipsMusic", STATE.musicStyle);
-    $("badgeMusic").textContent = MUSIC_LABELS[STATE.musicStyle] || STATE.musicStyle;
-    syncEasyControlsFromMaster();
-    scheduleAutoSave();
-  });
-});
-
-// Quick Scientific Symbol Bar in Easy Mode
-$("easySymbolBar").querySelectorAll(".sym-btn").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    const ta = $("easyQuestions");
-    const sym = btn.dataset.sym;
-    const start = ta.selectionStart ?? ta.value.length;
-    const end = ta.selectionEnd ?? ta.value.length;
-    ta.value = ta.value.slice(0, start) + sym + ta.value.slice(end);
-    ta.focus();
-    ta.setSelectionRange(start + sym.length, start + sym.length);
-    $("inQuestions").value = ta.value;
-    refreshParsed();
-  });
-});
-
-// Easy Mode Sample & File Buttons
-$("easyLoadM2").addEventListener("click", () => { $("btnLoadM2").click(); syncEasyControlsFromMaster(); });
-$("easyLoadElec").addEventListener("click", () => { $("btnLoadElec").click(); syncEasyControlsFromMaster(); });
-$("easyLoadGeneral").addEventListener("click", () => { $("btnLoadGeneral").click(); syncEasyControlsFromMaster(); });
-
-$("easyTxtFile").addEventListener("change", (e) => {
-  const f = e.target.files[0];
-  if (!f) return;
-  const r = new FileReader();
-  r.onload = () => {
-    $("inQuestions").value = r.result;
-    $("easyQuestions").value = r.result;
-    refreshParsed();
-    $("inQFrom").value = 1;
-    $("inQTo").value = PARSED_QS.length || 10;
-    syncEasyControlsFromMaster();
-    showToast(`✅ تم تحميل ${PARSED_QS.length} سؤال`);
-  };
-  r.readAsText(f, "utf-8");
-});
-
-$("easyDiagFiles").addEventListener("change", (e) => handleDiagramFiles(e.target.files));
-$("easyLogoFile").addEventListener("change", async (e) => {
-  try {
-    ASSETS.logoImg = await loadImageFile(e.target.files[0]);
-    updateBrandInfo();
-    scheduleCanvasRender();
-    showToast("✅ تم تحميل اللوجو");
-  } catch (_) {
-    showToast("❌ تعذر تحميل اللوجو");
-  }
-});
-
-// =========================================================================
-// ALL FREE VOICEOVER CONTROLS (Shared Between Easy Mode & Pro Mode)
-// =========================================================================
-
-const VOICE_LABELS = {
-  none: "صامت",
-  edge: "Edge Neural",
-  gemini: "Gemini 3.8",
-  azure: "Azure F0",
-  google_cloud: "Google Cloud",
-  record_upload: "صوتك / MP3"
-};
-
-function setVoiceProvider(provider) {
-  STATE.voiceProvider = provider || "none";
-  $("voiceProviderGrid").querySelectorAll(".voice-option").forEach((b) => {
-    b.classList.toggle("active", b.dataset.voice === STATE.voiceProvider);
-  });
-
-  const label = VOICE_LABELS[STATE.voiceProvider] || "صامت";
-  $("badgeVoice").textContent = label;
-  $("easyBadgeVoice").textContent = label;
-
-  const isNone = STATE.voiceProvider === "none";
-  $("voiceCommonControls").style.display = isNone ? "none" : "block";
-  $("panelVoiceEdge").style.display = STATE.voiceProvider === "edge" ? "block" : "none";
-  $("panelVoiceGemini").style.display = STATE.voiceProvider === "gemini" ? "block" : "none";
-  $("panelVoiceAzure").style.display = STATE.voiceProvider === "azure" ? "block" : "none";
-  $("panelVoiceGcloud").style.display = STATE.voiceProvider === "google_cloud" ? "block" : "none";
-  $("panelVoiceRecord").style.display = STATE.voiceProvider === "record_upload" ? "block" : "none";
-
-  updateEstimatedDuration();
-  scheduleAutoSave();
-}
-
-$("voiceProviderGrid").querySelectorAll(".voice-option").forEach((btn) => {
-  btn.addEventListener("click", () => setVoiceProvider(btn.dataset.voice));
-});
-
-// Mic Recorder per Question (100% offline/free!)
-function updateMicStatusUI() {
+  dst.getContext("2d", { alpha: false }).drawImage(src, 0, 0);
   const q = PARSED_QS[CUR_IDX];
-  const qNum = q?.num || 1;
-  $("micCurQLabel").textContent = `س ${qNum}`;
-  $("micCurExpLabel").textContent = `س ${qNum}`;
-
-  const rec = RECORDED_VOICE_MAP.get(qNum);
-  const up = UPLOADED_VOICE_MAP.get(qNum);
-
-  const qClip = rec?.q || up?.q;
-  const expClip = rec?.exp || up?.exp || up?.full;
-
-  $("micQStatus").textContent = qClip ? `✅ جاهز (${qClip.duration.toFixed(1)} ث)` : "لم يتم التسجيل";
-  $("btnDelRecQ").style.display = rec?.q ? "inline-flex" : "none";
-
-  $("micExpStatus").textContent = expClip ? `✅ جاهز (${expClip.duration.toFixed(1)} ث)` : "لم يتم التسجيل";
-  $("btnDelRecExp").style.display = rec?.exp ? "inline-flex" : "none";
+  $("fsMetaText").textContent = q
+    ? `سؤال ${q.num} من ${PARSED_QS.length} — ${$("maxFitReadout").textContent}`
+    : $("maxFitReadout").textContent;
 }
 
-async function toggleMicRecording(part) {
-  const q = PARSED_QS[CUR_IDX];
-  if (!q) {
-    showToast("⚠️ أضف سؤالاً أولاً للتسجيل");
-    return;
+// Live Scrubber Drag
+$("stageScrubber").addEventListener("input", () => {
+  if (IS_PLAYING_PREVIEW) stopAnimatedPreview({ keepFrame: true });
+  if (STATE.previewScene !== "question") setPreviewScene("question");
+
+  const q = PARSED_QS[CUR_IDX] || getFallbackQuestion();
+  const cfg = buildConfig();
+  const singleCfg = { ...cfg, enableIntro: false, enableOutro: false, transition: "none" };
+  if (!CUR_SINGLE_TIMELINE) {
+    const localVoice = STATE.voiceProvider === "record_upload" ? buildLocalVoiceMap([q]) : null;
+    CUR_SINGLE_TIMELINE = buildTimeline(singleCfg, [q], localVoice);
   }
+  const frac = parseFloat($("stageScrubber").value) / 100;
+  const tSec = Math.max(0, Math.min(CUR_SINGLE_TIMELINE.totalSec - 0.01, CUR_SINGLE_TIMELINE.totalSec * frac));
+  $("scrubCurTime").textContent = fmtMMSS(tSec);
 
-  const btn = part === "q" ? $("btnRecQ") : $("btnRecExp");
-
-  // Stop active recording if clicking same button
-  if (ACTIVE_RECORDER && ACTIVE_REC_TARGET?.part === part) {
-    ACTIVE_RECORDER.stop();
-    return;
+  const [width, height] = SIZE_DIMS[cfg.sizeKey] || [1280, 720];
+  const canvas = $("previewCanvas");
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
   }
-  if (ACTIVE_RECORDER) {
-    ACTIVE_RECORDER.stop();
+  if (!SCRUB_TRANS_A || SCRUB_TRANS_A.width !== width || SCRUB_TRANS_A.height !== height) {
+    SCRUB_TRANS_A = document.createElement("canvas");
+    SCRUB_TRANS_A.width = width; SCRUB_TRANS_A.height = height;
+    SCRUB_TRANS_B = document.createElement("canvas");
+    SCRUB_TRANS_B.width = width; SCRUB_TRANS_B.height = height;
   }
-
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    showToast("❌ المتصفح لا يدعم التسجيل بالميكروفون");
-    return;
-  }
-
-  try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    const chunks = [];
-    const mr = new MediaRecorder(stream);
-    ACTIVE_RECORDER = mr;
-    ACTIVE_REC_TARGET = { qNum: q.num, part };
-
-    btn.textContent = "⏹️ إيقاف وحفظ";
-    btn.classList.remove("btn-blue");
-    btn.classList.add("btn-danger");
-
-    mr.ondataavailable = (e) => { if (e.data && e.data.size > 0) chunks.push(e.data); };
-    mr.onstop = async () => {
-      stream.getTracks().forEach((t) => t.stop());
-      btn.textContent = part === "q" ? "⏺️ سجل السؤال" : "⏺️ سجل التعليل";
-      btn.classList.remove("btn-danger");
-      btn.classList.add("btn-blue");
-      ACTIVE_RECORDER = null;
-      const target = ACTIVE_REC_TARGET;
-      ACTIVE_REC_TARGET = null;
-
-      if (!chunks.length || !target) return;
-      try {
-        const blob = new Blob(chunks, { type: mr.mimeType || "audio/webm" });
-        const decoded = await decodeAudioBufferToPcm(await blob.arrayBuffer());
-        const existing = RECORDED_VOICE_MAP.get(target.qNum) || {};
-        existing[target.part] = decoded;
-        RECORDED_VOICE_MAP.set(target.qNum, existing);
-        updateMicStatusUI();
-        updateEstimatedDuration();
-        showToast(`✅ تم حفظ التسجيل (${decoded.duration.toFixed(1)} ثانية)`);
-      } catch (err) {
-        showToast("❌ تعذر معالجة التسجيل الصوتي");
-      }
-    };
-
-    mr.start();
-    showToast("🎙️ جاري التسجيل... اضغط إيقاف عند الانتهاء");
-  } catch (err) {
-    showToast("❌ يرجى السماح بالوصول للميكروفون");
-  }
-}
-
-$("btnRecQ").addEventListener("click", () => toggleMicRecording("q"));
-$("btnRecExp").addEventListener("click", () => toggleMicRecording("exp"));
-
-$("btnDelRecQ").addEventListener("click", () => {
-  const qNum = PARSED_QS[CUR_IDX]?.num;
-  if (qNum && RECORDED_VOICE_MAP.has(qNum)) {
-    delete RECORDED_VOICE_MAP.get(qNum).q;
-    updateMicStatusUI();
-    updateEstimatedDuration();
-    showToast("🗑️ تم حذف تسجيل السؤال");
-  }
+  const ctx = canvas.getContext("2d", { alpha: false });
+  renderTimelineAt(ctx, CUR_SINGLE_TIMELINE, tSec, {
+    width, height, cfg: singleCfg, assets: ASSETS, transA: SCRUB_TRANS_A, transB: SCRUB_TRANS_B
+  });
+  syncFullscreenCanvasIfOpen();
 });
 
-$("btnDelRecExp").addEventListener("click", () => {
-  const qNum = PARSED_QS[CUR_IDX]?.num;
-  if (qNum && RECORDED_VOICE_MAP.has(qNum)) {
-    delete RECORDED_VOICE_MAP.get(qNum).exp;
-    updateMicStatusUI();
-    updateEstimatedDuration();
-    showToast("🗑️ تم حذف تسجيل التعليل");
-  }
-});
-
-// Upload Numbered Audio Files (e.g. 1_q.mp3, 1_exp.mp3, 1.mp3)
-$("inVoiceFiles").addEventListener("change", async (e) => {
-  const files = Array.from(e.target.files || []);
-  if (!files.length) return;
-  $("voiceFilesInfo").textContent = "⏳ جاري قراءة الملفات الصوتية...";
-  let loaded = 0;
-
-  for (const f of files) {
-    const cleanName = toEngDigits(f.name).toLowerCase();
-    const numMatch = cleanName.match(/\d+/);
-    if (!numMatch) continue;
-    const qNum = parseInt(numMatch[0], 10);
-    try {
-      const decoded = await decodeAudioBufferToPcm(await f.arrayBuffer());
-      const entry = UPLOADED_VOICE_MAP.get(qNum) || {};
-      if (/_q\b|question|سؤال/.test(cleanName)) entry.q = decoded;
-      else if (/_exp\b|exp|شرح|تعليل/.test(cleanName)) entry.exp = decoded;
-      else entry.full = decoded;
-      UPLOADED_VOICE_MAP.set(qNum, entry);
-      loaded++;
-    } catch (_) {}
-  }
-
-  $("voiceFilesInfo").textContent = loaded ? `✅ تم تجهيز ${loaded} ملف صوتي للأسئلة` : "⚠️ لم يتم التعرف على أرقام الأسئلة في أسماء الملفات";
-  $("btnClearVoiceFiles").style.display = loaded ? "inline" : "none";
-  updateMicStatusUI();
-  updateEstimatedDuration();
-});
-
-$("btnClearVoiceFiles").addEventListener("click", () => {
-  UPLOADED_VOICE_MAP.clear();
-  $("inVoiceFiles").value = "";
-  $("voiceFilesInfo").textContent = "";
-  $("btnClearVoiceFiles").style.display = "none";
-  updateMicStatusUI();
-  updateEstimatedDuration();
-});
-
-// Download Free Colab Batch Edge-TTS Script for user's current questions
-function downloadColabTtsScript() {
-  const sel = getSelectedQuestions();
-  if (!sel.length) {
-    showToast("⚠️ أضف أسئلة أولاً قبل تحميل السكربت");
-    return;
-  }
-  const script = buildColabBatchTtsScript(sel, $("selEdgeVoice").value, STATE.voiceScope);
-  const blob = new Blob([script], { type: "text/x-python;charset=utf-8" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = "generate_quiz_voices_colab.py";
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1500);
-  showToast(`📥 تم تحميل سكربت Colab لـ ${sel.length} سؤال`);
-}
-
-$("btnDownloadColabTts").addEventListener("click", downloadColabTtsScript);
-$("btnDownloadColabTts2").addEventListener("click", downloadColabTtsScript);
-
-// Test Selected Voice Engine on Current Question
-$("btnTestVoice").addEventListener("click", async () => {
-  const q = PARSED_QS[CUR_IDX];
-  if (!q) {
-    showToast("⚠️ أضف سؤالاً أولاً");
-    return;
-  }
-  const vCfg = getVoiceConfig();
-  if (vCfg.provider === "none") {
-    showToast("اختر مصدر صوت أولاً");
-    return;
-  }
-  if (vCfg.provider === "record_upload") {
-    const localMap = buildLocalVoiceMap([q]);
-    const clip = localMap.get(q.num)?.q || localMap.get(q.num)?.exp;
-    if (!clip) {
-      showToast("⚠️ سجّل صوتك أو ارفع ملف MP3 لهذا السؤال أولاً");
-      return;
-    }
-    playPcmBuffer(clip.pcm);
-    showToast("🔊 جاري تشغيل الصوت المسجّل...");
-    return;
-  }
-
-  const btn = $("btnTestVoice");
-  btn.disabled = true;
-  const origTxt = btn.textContent;
-  btn.textContent = "⏳ جاري توليد عينة الصوت...";
-  try {
-    const scripts = buildQuestionScripts(q, vCfg.scope);
-    const sampleText = scripts.qScript || scripts.expScript;
-    const res = await synthesizeTextSegment(sampleText, vCfg);
-    if (res?.pcm) {
-      playPcmBuffer(res.pcm);
-      showToast(`🔊 صوت طبيعي جاهز (${res.duration.toFixed(1)} ثانية)`);
-    }
-  } catch (err) {
-    alert(`❌ تعذر تجربة الصوت:\n${err?.message || err}`);
-  } finally {
-    btn.disabled = false;
-    btn.textContent = origTxt;
-  }
-});
-
-// Instant Offline Browser Web Speech Preview
-$("btnTestBrowserVoice").addEventListener("click", () => {
-  const q = PARSED_QS[CUR_IDX];
-  if (!q) return;
-  const scripts = buildQuestionScripts(q, STATE.voiceScope);
-  const ok = speakBrowserPreview(`${scripts.qScript} ${scripts.expScript}`);
-  showToast(ok ? "🌐 جاري القراءة الفورية بصوت المتصفح (للمعاينة فقط)" : "❌ المتصفح لا يدعم Web Speech");
-});
-
-// =========================================================================
-// INTERACTIVE ANIMATED PREVIEW PLAYER (Current Question + Audio/Voice)
-// =========================================================================
-
-function stopAnimatedPreview() {
+// Animated Preview Player
+function stopAnimatedPreview({ keepFrame = false } = {}) {
   if (ANIM_RAF) {
     cancelAnimationFrame(ANIM_RAF);
     ANIM_RAF = null;
   }
   IS_PLAYING_PREVIEW = false;
   stopPreviewAudio();
-  $("btnPlayPreview").textContent = "▶️ معاينة متحركة";
+  $("playPreviewLabel").textContent = "معاينة متحركة";
   $("btnPlayPreview").classList.remove("btn-danger");
-  $("btnPlayPreview").classList.add("btn-blue");
-  renderStaticPreview();
+  $("btnPlayPreview").classList.add("btn-primary");
+  if (!keepFrame) renderStaticPreview();
 }
 
 function toggleAnimatedPreview() {
@@ -828,7 +635,7 @@ function toggleAnimatedPreview() {
     return;
   }
   if (!PARSED_QS.length) {
-    showToast("⚠️ أضف سؤالاً واحداً على الأقل للمعاينة المتحركة");
+    showToast("⚠️ أضف سؤالاً واحداً على الأقل للمعاينة");
     return;
   }
 
@@ -838,6 +645,7 @@ function toggleAnimatedPreview() {
   const singleCfg = { ...cfg, enableIntro: false, enableOutro: false, transition: "none" };
   const localVoice = STATE.voiceProvider === "record_upload" ? buildLocalVoiceMap([q]) : null;
   const timeline = buildTimeline(singleCfg, [q], localVoice);
+  CUR_SINGLE_TIMELINE = timeline;
   const totalSec = timeline.totalSec;
   const [width, height] = SIZE_DIMS[cfg.sizeKey] || [1280, 720];
   const canvas = $("previewCanvas");
@@ -863,9 +671,10 @@ function toggleAnimatedPreview() {
   });
 
   IS_PLAYING_PREVIEW = true;
-  $("btnPlayPreview").textContent = "⏹️ إيقاف المعاينة";
-  $("btnPlayPreview").classList.remove("btn-blue");
+  $("playPreviewLabel").textContent = "إيقاف";
+  $("btnPlayPreview").classList.remove("btn-primary");
   $("btnPlayPreview").classList.add("btn-danger");
+  $("scrubTotalTime").textContent = fmtMMSS(totalSec);
 
   playPcmBuffer(pcm);
   const startTime = performance.now();
@@ -877,84 +686,619 @@ function toggleAnimatedPreview() {
       stopAnimatedPreview();
       return;
     }
+    $("stageScrubber").value = String(Math.round((elapsed / totalSec) * 100));
+    $("scrubCurTime").textContent = fmtMMSS(elapsed);
     renderTimelineAt(ctx, timeline, elapsed, {
       width, height, cfg: singleCfg, assets: ASSETS, transA, transB
     });
+    syncFullscreenCanvasIfOpen();
     ANIM_RAF = requestAnimationFrame(tick);
   };
   ANIM_RAF = requestAnimationFrame(tick);
 }
 
-// =========================================================================
-// PRO MODE ACCORDIONS, CHIPS, SLIDERS, SAMPLES & UPLOADS
-// =========================================================================
+$("btnPlayPreview").addEventListener("click", toggleAnimatedPreview);
 
-function syncToggleAllBtn() {
-  const items = Array.from(document.querySelectorAll("#studioAccordion > details.acc"));
-  const allOpen = items.every((d) => d.open);
-  const btn = $("btnToggleAll");
-  btn.setAttribute("aria-expanded", String(allOpen));
-  btn.textContent = allOpen ? "📁 إغلاق الكل" : "📂 فتح الكل";
-}
-
-$("btnToggleAll").addEventListener("click", () => {
-  const items = Array.from(document.querySelectorAll("#studioAccordion > details.acc"));
-  const expand = $("btnToggleAll").getAttribute("aria-expanded") !== "true";
-  items.forEach((d) => { d.open = expand; });
-  syncToggleAllBtn();
-});
-
-document.querySelectorAll("#studioAccordion > details.acc").forEach((d) => {
-  d.addEventListener("toggle", syncToggleAllBtn);
-});
-
+// Scene & Phase Switchers
 function setPreviewScene(scene) {
   STATE.previewScene = scene;
-  document.querySelectorAll(".scene-tab").forEach((t) => {
+  document.querySelectorAll('[data-scene]').forEach((t) => {
     const active = t.dataset.scene === scene;
     t.classList.toggle("active", active);
     t.setAttribute("aria-selected", String(active));
   });
+  $("phaseStrip").style.display = scene === "question" ? "flex" : "none";
   scheduleCanvasRender();
 }
 
-document.querySelectorAll(".scene-tab").forEach((tab) => {
-  tab.addEventListener("click", () => {
-    if (IS_PLAYING_PREVIEW) stopAnimatedPreview();
-    setPreviewScene(tab.dataset.scene);
+document.querySelectorAll("[data-scene]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    if (IS_PLAYING_PREVIEW) stopAnimatedPreview({ keepFrame: true });
+    setPreviewScene(btn.dataset.scene);
   });
 });
 
-$("btnPin").addEventListener("click", () => {
-  const pinned = $("stageShell").classList.toggle("pinned");
-  $("btnPin").classList.toggle("active", pinned);
-  $("btnPin").textContent = pinned ? "📌 الشاشة مثبتة" : "📌 تثبيت الشاشة";
+document.querySelectorAll("[data-phase]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    if (IS_PLAYING_PREVIEW) stopAnimatedPreview({ keepFrame: true });
+    STATE.previewPhase = btn.dataset.phase;
+    document.querySelectorAll("[data-phase]").forEach((p) => {
+      p.classList.toggle("active", p.dataset.phase === STATE.previewPhase);
+    });
+    if (STATE.previewScene !== "question") setPreviewScene("question");
+    else scheduleCanvasRender();
+  });
 });
 
-$("btnSavePng").addEventListener("click", () => {
+// PNG Snapshot & Fullscreen Modal & Mobile Pin
+function downloadCurrentPng() {
   const canvas = $("previewCanvas");
-  const url = canvas.toDataURL("image/png");
   const a = document.createElement("a");
   const qNum = PARSED_QS[CUR_IDX]?.num || 1;
-  a.href = url;
+  a.href = canvas.toDataURL("image/png");
   a.download = STATE.previewScene === "question" ? `question_${qNum}.png` : `${STATE.previewScene}.png`;
   a.click();
   showToast("📸 تم حفظ الإطار كصورة PNG عالية الدقة");
+}
+
+$("btnSavePng").addEventListener("click", downloadCurrentPng);
+$("btnFsPng").addEventListener("click", downloadCurrentPng);
+
+$("btnFullscreen").addEventListener("click", () => {
+  const dlg = $("fullscreenDialog");
+  dlg.showModal();
+  syncFullscreenCanvasIfOpen();
 });
 
-const MUSIC_LABELS = {
-  calm_piano: "بيانو هادئ",
-  focus_pulse: "تركيز علمي",
-  study_lofi: "لو-فاي",
-  none: "صامت"
-};
+$("btnOpenGuide").addEventListener("click", () => {
+  $("guideDialog").showModal();
+});
 
-function bindChips(containerId, stateKey, onPick) {
+$("btnPinStage").addEventListener("click", () => {
+  const pinned = $("theaterPane").classList.toggle("mobile-pinned");
+  $("btnPinStage").classList.toggle("btn-active", pinned);
+  $("btnPinStage").setAttribute("aria-pressed", String(pinned));
+  $("btnPinStage").textContent = pinned ? "📌 مثبتة" : "📌 تثبيت";
+});
+
+// =========================================================================
+// 4. FILMSTRIP DECK + DUAL QUESTION AUTHORING (BULK TEXT <-> VISUAL CARDS)
+// =========================================================================
+
+function renderFilmstrip() {
+  const track = $("filmstripTrack");
+  track.innerHTML = "";
+  if (!PARSED_QS.length) {
+    const empty = document.createElement("span");
+    empty.className = "ctrl-hint";
+    empty.textContent = "لا توجد أسئلة بعد";
+    track.appendChild(empty);
+    return;
+  }
+
+  PARSED_QS.forEach((q, idx) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "q-pill" + (idx === CUR_IDX ? " active" : "");
+    btn.setAttribute("role", "listitem");
+    btn.title = q.questionRaw.slice(0, 80);
+
+    const hasDiag = ASSETS.diagramMap.has(q.num);
+    const hasVoice = RECORDED_VOICE_MAP.has(q.num) || UPLOADED_VOICE_MAP.has(q.num);
+    const icons = (hasDiag ? " 🖼️" : "") + (hasVoice ? " 🎙️" : "");
+    btn.innerHTML = `<span>س ${q.num}</span>${icons ? `<span class="q-dot-meta">${icons}</span>` : ""}`;
+    btn.addEventListener("click", () => selectQuestionIndex(idx));
+    track.appendChild(btn);
+
+    if (idx === CUR_IDX) {
+      requestAnimationFrame(() => btn.scrollIntoView({ block: "nearest", inline: "nearest" }));
+    }
+  });
+}
+
+function selectQuestionIndex(idx) {
+  if (!PARSED_QS.length) return;
+  if (IS_PLAYING_PREVIEW) stopAnimatedPreview({ keepFrame: true });
+  CUR_IDX = ((idx % PARSED_QS.length) + PARSED_QS.length) % PARSED_QS.length;
+  if (STATE.previewScene !== "question") setPreviewScene("question");
+  renderFilmstrip();
+  populateVisualEditor();
+  scheduleCanvasRender();
+}
+
+$("btnPrevQ").addEventListener("click", () => selectQuestionIndex(CUR_IDX - 1));
+$("btnNextQ").addEventListener("click", () => selectQuestionIndex(CUR_IDX + 1));
+$("btnFsPrev").addEventListener("click", () => selectQuestionIndex(CUR_IDX - 1));
+$("btnFsNext").addEventListener("click", () => selectQuestionIndex(CUR_IDX + 1));
+
+function setEditorMode(mode) {
+  STATE.editorMode = mode === "visual" ? "visual" : "bulk";
+  const isVisual = STATE.editorMode === "visual";
+  $("btnModeBulk").classList.toggle("active", !isVisual);
+  $("btnModeBulk").setAttribute("aria-selected", String(!isVisual));
+  $("btnModeVisual").classList.toggle("active", isVisual);
+  $("btnModeVisual").setAttribute("aria-selected", String(isVisual));
+  $("viewBulkEditor").hidden = isVisual;
+  $("viewVisualEditor").hidden = !isVisual;
+  if (isVisual) populateVisualEditor();
+}
+
+$("btnModeBulk").addEventListener("click", () => setEditorMode("bulk"));
+$("btnModeVisual").addEventListener("click", () => setEditorMode("visual"));
+
+function populateVisualEditor() {
+  if (!PARSED_QS.length) {
+    $("veHeading").textContent = "لا يوجد سؤال محدد";
+    $("veQuestion").value = "";
+    $("veTopic").value = "";
+    $("veExplanation").value = "";
+    $("veOptList").innerHTML = "";
+    $("veDiagThumb").style.display = "none";
+    $("btnVeClearDiag").hidden = true;
+    return;
+  }
+
+  const q = PARSED_QS[CUR_IDX];
+  $("veHeading").textContent = `تحرير السؤال ${q.num} (${CUR_IDX + 1} من ${PARSED_QS.length})`;
+  $("veQuestion").value = q.questionRaw || "";
+  $("veTopic").value = q.topic || "";
+  $("veExplanation").value = q.expRaw || "";
+
+  const list = $("veOptList");
+  list.innerHTML = "";
+  q.options.forEach((opt, oi) => {
+    const row = document.createElement("div");
+    row.className = "ve-opt-item" + (oi === q.correctIndex ? " is-correct" : "");
+
+    const letBadge = document.createElement("span");
+    letBadge.className = "ve-opt-letter";
+    letBadge.textContent = opt.letter || LETTERS[oi] || "أ";
+
+    const input = document.createElement("input");
+    input.type = "text";
+    input.value = opt.raw || "";
+    input.placeholder = `نص الاختيار ${letBadge.textContent}`;
+    input.setAttribute("aria-label", `الاختيار ${letBadge.textContent}`);
+    input.addEventListener("input", () => {
+      q.options[oi].raw = input.value;
+      commitVisualEdit();
+    });
+
+    const corrBtn = document.createElement("button");
+    corrBtn.type = "button";
+    corrBtn.className = "ve-opt-correct-btn";
+    corrBtn.textContent = "✓";
+    corrBtn.title = "تحديد كإجابة صحيحة";
+    corrBtn.setAttribute("aria-label", `تحديد ${letBadge.textContent} كإجابة صحيحة`);
+    corrBtn.setAttribute("aria-pressed", String(oi === q.correctIndex));
+    corrBtn.addEventListener("click", () => {
+      q.correctIndex = oi;
+      q.correctLetter = q.options[oi].letter || LETTERS[oi];
+      commitVisualEdit();
+      populateVisualEditor();
+    });
+
+    row.appendChild(letBadge);
+    row.appendChild(input);
+    row.appendChild(corrBtn);
+
+    if (q.options.length > 2) {
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "btn btn-sm btn-ghost";
+      delBtn.textContent = "✕";
+      delBtn.title = "حذف هذا الاختيار";
+      delBtn.addEventListener("click", () => {
+        q.options.splice(oi, 1);
+        q.options.forEach((o, k) => { o.letter = LETTERS[k] || "أ"; });
+        if (q.correctIndex >= q.options.length) q.correctIndex = q.options.length - 1;
+        q.correctLetter = q.options[q.correctIndex].letter;
+        commitVisualEdit();
+        populateVisualEditor();
+      });
+      row.appendChild(delBtn);
+    }
+
+    list.appendChild(row);
+  });
+
+  // Per-question diagram thumbnail
+  const diagUrl = ASSETS.diagramUrlMap.get(q.num);
+  if (diagUrl && ASSETS.diagramMap.has(q.num)) {
+    $("veDiagThumb").src = diagUrl;
+    $("veDiagThumb").style.display = "block";
+    $("btnVeClearDiag").hidden = false;
+  } else {
+    $("veDiagThumb").style.display = "none";
+    $("btnVeClearDiag").hidden = true;
+  }
+}
+
+function commitVisualEdit() {
+  const q = PARSED_QS[CUR_IDX];
+  if (!q) return;
+  q.cards = splitIntoStructuredCards(q.expRaw || "");
+  $("inQuestions").value = serializeQuestionsToText(PARSED_QS);
+  renderFilmstrip();
+  scheduleCanvasRender();
+}
+
+$("veQuestion").addEventListener("input", () => {
+  if (!PARSED_QS[CUR_IDX]) return;
+  PARSED_QS[CUR_IDX].questionRaw = $("veQuestion").value;
+  commitVisualEdit();
+});
+
+$("veTopic").addEventListener("input", () => {
+  if (!PARSED_QS[CUR_IDX]) return;
+  PARSED_QS[CUR_IDX].topic = $("veTopic").value;
+  commitVisualEdit();
+});
+
+$("veExplanation").addEventListener("input", () => {
+  if (!PARSED_QS[CUR_IDX]) return;
+  PARSED_QS[CUR_IDX].expRaw = $("veExplanation").value;
+  commitVisualEdit();
+});
+
+$("btnVeAddOpt").addEventListener("click", () => {
+  const q = PARSED_QS[CUR_IDX];
+  if (!q) return;
+  if (q.options.length >= LETTERS.length) {
+    showToast("الحد الأقصى 5 اختيارات لكل سؤال");
+    return;
+  }
+  const letter = LETTERS[q.options.length];
+  q.options.push({ letter, raw: `الاختيار ${q.options.length + 1}` });
+  commitVisualEdit();
+  populateVisualEditor();
+});
+
+function addNewQuestion({ switchToVisual = true } = {}) {
+  const nextNum = PARSED_QS.length ? Math.max(...PARSED_QS.map((q) => q.num)) + 1 : 1;
+  const newQ = {
+    num: nextNum,
+    topic: "",
+    questionRaw: "اكتب نص السؤال الجديد هنا...",
+    options: [
+      { letter: "أ", raw: "الاختيار الأول" },
+      { letter: "ب", raw: "الإجابة الصحيحة" },
+      { letter: "ج", raw: "الاختيار الثالث" },
+      { letter: "د", raw: "الاختيار الرابع" }
+    ],
+    correctIndex: 1,
+    correctLetter: "ب",
+    expRaw: "اكتب التعليل أو التفسير المختصر هنا.",
+    cards: splitIntoStructuredCards("اكتب التعليل أو التفسير المختصر هنا."),
+    image: null
+  };
+  PARSED_QS.push(newQ);
+  CUR_IDX = PARSED_QS.length - 1;
+  $("inQuestions").value = serializeQuestionsToText(PARSED_QS);
+  $("inQTo").value = String(nextNum);
+  renderFilmstrip();
+  if (switchToVisual) {
+    window._selectStudioTab?.("panelQuestions");
+    setEditorMode("visual");
+  }
+  populateVisualEditor();
+  scheduleCanvasRender();
+  showToast(`✅ تم إضافة السؤال رقم ${nextNum}`);
+}
+
+$("btnVeAdd").addEventListener("click", () => addNewQuestion({ switchToVisual: true }));
+$("btnQuickAddQ").addEventListener("click", () => addNewQuestion({ switchToVisual: true }));
+
+$("btnVeDup").addEventListener("click", () => {
+  const q = PARSED_QS[CUR_IDX];
+  if (!q) return;
+  const nextNum = Math.max(...PARSED_QS.map((x) => x.num)) + 1;
+  const clone = {
+    ...q,
+    num: nextNum,
+    options: q.options.map((o) => ({ ...o })),
+    cards: q.cards.map((c) => ({ ...c }))
+  };
+  PARSED_QS.splice(CUR_IDX + 1, 0, clone);
+  CUR_IDX += 1;
+  $("inQuestions").value = serializeQuestionsToText(PARSED_QS);
+  $("inQTo").value = String(Math.max(parseInt($("inQTo").value, 10) || 1, nextNum));
+  renderFilmstrip();
+  populateVisualEditor();
+  scheduleCanvasRender();
+  showToast(`📑 تم تكرار السؤال برقم ${nextNum}`);
+});
+
+$("btnVeDel").addEventListener("click", () => {
+  if (PARSED_QS.length <= 1) {
+    showToast("⚠️ يجب الإبقاء على سؤال واحد على الأقل");
+    return;
+  }
+  PARSED_QS.splice(CUR_IDX, 1);
+  if (CUR_IDX >= PARSED_QS.length) CUR_IDX = PARSED_QS.length - 1;
+  $("inQuestions").value = serializeQuestionsToText(PARSED_QS);
+  renderFilmstrip();
+  populateVisualEditor();
+  scheduleCanvasRender();
+  showToast("🗑️ تم حذف السؤال");
+});
+
+$("inVeDiagFile").addEventListener("change", async (e) => {
+  const f = e.target.files[0];
+  const q = PARSED_QS[CUR_IDX];
+  if (!f || !q) return;
+  try {
+    const { img, url } = await loadImageFile(f);
+    const oldUrl = ASSETS.diagramUrlMap.get(q.num);
+    if (oldUrl) URL.revokeObjectURL(oldUrl);
+    ASSETS.diagramMap.set(q.num, img);
+    ASSETS.diagramUrlMap.set(q.num, url);
+    updateDiagInfo();
+    populateVisualEditor();
+    renderFilmstrip();
+    scheduleCanvasRender();
+    showToast(`🖼️ تم إرفاق صورة الرسم للسؤال ${q.num}`);
+  } catch (_) {
+    showToast("❌ تعذر قراءة الصورة");
+  }
+  e.target.value = "";
+});
+
+$("btnVeClearDiag").addEventListener("click", () => {
+  const q = PARSED_QS[CUR_IDX];
+  if (!q) return;
+  const oldUrl = ASSETS.diagramUrlMap.get(q.num);
+  if (oldUrl) URL.revokeObjectURL(oldUrl);
+  ASSETS.diagramMap.delete(q.num);
+  ASSETS.diagramUrlMap.delete(q.num);
+  updateDiagInfo();
+  populateVisualEditor();
+  renderFilmstrip();
+  scheduleCanvasRender();
+});
+
+function refreshParsed() {
+  PARSED_QS = parseQuestionsText($("inQuestions").value);
+  if (CUR_IDX >= PARSED_QS.length) CUR_IDX = Math.max(0, PARSED_QS.length - 1);
+  renderFilmstrip();
+  if (STATE.editorMode === "visual") populateVisualEditor();
+  scheduleCanvasRender();
+}
+
+$("inQuestions").addEventListener("input", refreshParsed);
+
+// Scientific Symbol Bar
+$("symbolBar").querySelectorAll(".sym-key").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const ta = $("inQuestions");
+    const sym = btn.dataset.sym;
+    const start = ta.selectionStart ?? ta.value.length;
+    const end = ta.selectionEnd ?? ta.value.length;
+    ta.value = ta.value.slice(0, start) + sym + ta.value.slice(end);
+    ta.focus();
+    ta.setSelectionRange(start + sym.length, start + sym.length);
+    refreshParsed();
+  });
+});
+
+// Template Preview & Copy
+$("templatePreview").textContent = QUESTION_TEMPLATE;
+
+async function copyQuestionTemplate() {
+  try {
+    await navigator.clipboard.writeText(QUESTION_TEMPLATE);
+    showToast("📋 تم نسخ قالب السؤال للحافظة");
+  } catch (_) {
+    $("inQuestions").value = QUESTION_TEMPLATE;
+    refreshParsed();
+    showToast("📋 تم إدراج القالب في محرر الأسئلة");
+  }
+}
+
+$("btnCopyTemplate").addEventListener("click", copyQuestionTemplate);
+$("btnGuideCopy").addEventListener("click", copyQuestionTemplate);
+
+// Starter Samples
+function loadSample(text, title, qTo, totalDisp, toastMsg) {
+  $("inQuestions").value = text;
+  $("inQFrom").value = "1";
+  $("inQTo").value = String(qTo);
+  $("inTotalDisp").value = String(totalDisp);
+  $("inTopTitle").value = title;
+  CUR_IDX = 0;
+  refreshParsed();
+  populateVisualEditor();
+  showToast(toastMsg);
+}
+
+$("btnLoadM2").addEventListener("click", () =>
+  loadSample(SAMPLES.model2, "النموذج الاسترشادي | مراجعة الكيمياء", 10, 10, "📘 تم تحميل نموذج الكيمياء (10 أسئلة)")
+);
+$("btnLoadElec").addEventListener("click", () =>
+  loadSample(SAMPLES.electrochem, "ليلة الامتحان | الكيمياء الكهربية", 1, 0, "⚡ تم تحميل مثال الكيمياء الكهربية")
+);
+$("btnLoadGeneral").addEventListener("click", () =>
+  loadSample(SAMPLES.general, "مراجعة عامة | فيزياء وأحياء", 3, 3, "🌍 تم تحميل مثال الفيزياء والأحياء")
+);
+$("btnLoadMath").addEventListener("click", () =>
+  loadSample(SAMPLES.math, "مراجعة الرياضيات | تفاضل وهندسة", 2, 2, "📐 تم تحميل مثال الرياضيات")
+);
+
+// =========================================================================
+// 5. FILE UPLOADS + DRAG & DROP
+// =========================================================================
+
+function handleTxtFile(file) {
+  if (!file) return;
+  const r = new FileReader();
+  r.onload = () => {
+    $("inQuestions").value = r.result;
+    refreshParsed();
+    $("inQFrom").value = "1";
+    $("inQTo").value = String(PARSED_QS.length || 10);
+    populateVisualEditor();
+    showToast(`✅ تم تحميل ${PARSED_QS.length} سؤال من الملف`);
+  };
+  r.readAsText(file, "utf-8");
+}
+
+function updateDiagInfo() {
+  const count = ASSETS.diagramMap.size;
+  $("diagInfo").textContent = count ? `✅ تم إرفاق ${count} صورة رسم للأسئلة` : "";
+  $("btnClearDiag").style.display = count ? "inline" : "none";
+}
+
+async function handleDiagramFiles(fileList) {
+  const files = Array.from(fileList || []);
+  for (const f of files) {
+    const nums = toEngDigits(f.name).match(/\d+/);
+    if (nums) {
+      const qNum = parseInt(nums[0], 10);
+      try {
+        const { img, url } = await loadImageFile(f);
+        const oldUrl = ASSETS.diagramUrlMap.get(qNum);
+        if (oldUrl) URL.revokeObjectURL(oldUrl);
+        ASSETS.diagramMap.set(qNum, img);
+        ASSETS.diagramUrlMap.set(qNum, url);
+      } catch (_) {}
+    }
+  }
+  updateDiagInfo();
+  renderFilmstrip();
+  populateVisualEditor();
+  scheduleCanvasRender();
+}
+
+async function handleMusicFile(file) {
+  if (!file) return;
+  $("musicInfo").textContent = "⏳ جاري قراءة ملف الصوت...";
+  try {
+    CUSTOM_MUSIC_PCM = await decodeCustomMusicFile(file);
+    $("musicInfo").textContent = `✅ موسيقى مخصصة: ${file.name}`;
+    $("btnClearMusic").style.display = "inline";
+    showToast("🎵 تم تجهيز ملف الموسيقى الخاص بك");
+  } catch (_) {
+    CUSTOM_MUSIC_PCM = null;
+    $("musicInfo").textContent = "";
+    showToast("❌ تعذر قراءة ملف الصوت، جرب MP3 أو WAV");
+  }
+}
+
+$("inTxtFile").addEventListener("change", (e) => handleTxtFile(e.target.files[0]));
+$("inDiagFiles").addEventListener("change", (e) => handleDiagramFiles(e.target.files));
+$("inMusicFile").addEventListener("change", (e) => handleMusicFile(e.target.files[0]));
+
+// Drag-and-Drop Wiring
+function bindDropzone(el, onFiles) {
+  if (!el) return;
+  ["dragenter", "dragover"].forEach((ev) => {
+    el.addEventListener(ev, (e) => {
+      e.preventDefault();
+      el.classList.add("dragover");
+    });
+  });
+  ["dragleave", "drop"].forEach((ev) => {
+    el.addEventListener(ev, (e) => {
+      e.preventDefault();
+      el.classList.remove("dragover");
+    });
+  });
+  el.addEventListener("drop", (e) => {
+    if (e.dataTransfer?.files?.length) onFiles(e.dataTransfer.files);
+  });
+}
+
+bindDropzone($("dropTxtZone"), (files) => handleTxtFile(files[0]));
+bindDropzone($("dropDiagZone"), (files) => handleDiagramFiles(files));
+bindDropzone($("dropMusicZone"), (files) => handleMusicFile(files[0]));
+
+$("btnClearDiag").addEventListener("click", () => {
+  ASSETS.diagramUrlMap.forEach((u) => URL.revokeObjectURL(u));
+  ASSETS.diagramUrlMap.clear();
+  ASSETS.diagramMap.clear();
+  $("inDiagFiles").value = "";
+  updateDiagInfo();
+  renderFilmstrip();
+  populateVisualEditor();
+  scheduleCanvasRender();
+});
+
+$("btnClearMusic").addEventListener("click", () => {
+  CUSTOM_MUSIC_PCM = null;
+  $("inMusicFile").value = "";
+  $("musicInfo").textContent = "";
+  $("btnClearMusic").style.display = "none";
+});
+
+function updateBrandInfo() {
+  const l = $("inLogoFile").files[0]?.name;
+  const q = $("inQrFile").files[0]?.name;
+  const info = [l ? `لوجو: ${l}` : "", q ? `QR: ${q}` : ""].filter(Boolean).join(" | ");
+  $("brandFilesInfo").textContent = info;
+  $("btnClearBrand").style.display = info ? "inline" : "none";
+}
+
+$("inLogoFile").addEventListener("change", async (e) => {
+  try {
+    const loaded = await loadImageFile(e.target.files[0]);
+    if (loaded) {
+      ASSETS.logoImg = loaded.img;
+      URL.revokeObjectURL(loaded.url);
+    }
+    updateBrandInfo();
+    scheduleCanvasRender();
+    showToast("✅ تم تحميل اللوجو");
+  } catch (_) {
+    showToast("❌ تعذر تحميل اللوجو");
+  }
+});
+
+$("inQrFile").addEventListener("change", async (e) => {
+  try {
+    const loaded = await loadImageFile(e.target.files[0]);
+    if (loaded) {
+      ASSETS.qrImg = loaded.img;
+      URL.revokeObjectURL(loaded.url);
+    }
+    updateBrandInfo();
+    scheduleCanvasRender();
+    showToast("✅ تم تحميل صورة QR");
+  } catch (_) {
+    showToast("❌ تعذر تحميل صورة QR");
+  }
+});
+
+$("btnClearBrand").addEventListener("click", () => {
+  ASSETS.logoImg = null;
+  ASSETS.qrImg = null;
+  $("inLogoFile").value = "";
+  $("inQrFile").value = "";
+  updateBrandInfo();
+  scheduleCanvasRender();
+});
+
+// =========================================================================
+// 6. DESIGN, SMART MAX-FIT, CHIPS, THEMES, SLIDERS
+// =========================================================================
+
+function syncMaxFitControlsUI() {
+  const autoOn = $("chkAutoMaxText").checked;
+  $("maxFitScaleWrap").hidden = !autoOn;
+  $("manualFontSizesWrap").hidden = autoOn;
+}
+
+$("chkAutoMaxText").addEventListener("change", () => {
+  syncMaxFitControlsUI();
+  scheduleCanvasRender();
+  scheduleAutoSave();
+});
+
+function bindChoiceGroup(containerId, stateKey, onPick) {
   const box = $(containerId);
   if (!box) return;
-  box.querySelectorAll(".chip").forEach((el) => {
+  box.querySelectorAll("[data-val]").forEach((el) => {
     el.addEventListener("click", () => {
-      box.querySelectorAll(".chip").forEach((c) => c.classList.remove("active"));
+      box.querySelectorAll("[data-val]").forEach((c) => c.classList.remove("active"));
       el.classList.add("active");
       STATE[stateKey] = el.dataset.val;
       if (onPick) onPick(STATE[stateKey]);
@@ -964,56 +1308,56 @@ function bindChips(containerId, stateKey, onPick) {
   });
 }
 
-bindChips("chipsAnswerMode", "answerMode", (v) => {
-  $("badgeTheme").textContent = v === "lift" ? "صعود الإجابة" : "كلاسيكي";
-});
-bindChips("chipsExpLayout", "expLayout");
-bindChips("chipsMusic", "musicStyle", (v) => {
-  $("badgeMusic").textContent = MUSIC_LABELS[v] || v;
-});
-bindChips("chipsSize", "sizeKey", (v) => {
-  $("badgeSize").textContent = v;
-});
-bindChips("chipsFont", "fontFamily");
-bindChips("chipsPattern", "pattern");
-bindChips("chipsTimerStyle", "timerStyle");
-bindChips("chipsTrans", "transition");
-bindChips("chipsWmPos", "wmPos");
-bindChips("chipsVoiceScope", "voiceScope");
-bindChips("chipsEngineMode", "engineMode", (v) => {
-  $("serverUrlWrap").style.display = v === "server" ? "block" : "none";
+bindChoiceGroup("chipsSize", "sizeKey");
+bindChoiceGroup("chipsAnswerMode", "answerMode");
+bindChoiceGroup("chipsExpLayout", "expLayout");
+bindChoiceGroup("chipsMusic", "musicStyle");
+bindChoiceGroup("chipsFont", "fontFamily");
+bindChoiceGroup("chipsPattern", "pattern");
+bindChoiceGroup("chipsTimerStyle", "timerStyle");
+bindChoiceGroup("chipsTrans", "transition");
+bindChoiceGroup("chipsWmPos", "wmPos");
+bindChoiceGroup("chipsVoiceScope", "voiceScope");
+bindChoiceGroup("chipsEngineMode", "engineMode", (v) => {
+  $("serverUrlWrap").hidden = v !== "server";
   updateEngineBadge();
 });
 
-$("themeSwatches").querySelectorAll(".swatch").forEach((sw) => {
+$("themeSwatches").querySelectorAll(".theme-card").forEach((sw) => {
   sw.addEventListener("click", () => {
-    $("themeSwatches").querySelectorAll(".swatch").forEach((s) => s.classList.remove("active"));
+    $("themeSwatches").querySelectorAll(".theme-card").forEach((s) => s.classList.remove("active"));
     sw.classList.add("active");
     STATE.theme = sw.dataset.val;
     $("chkCustomColors").checked = false;
     const th = THEMES[STATE.theme];
-    $("colBg").value = th.bg;
-    $("colAccent").value = th.accent;
-    $("colText").value = th.text;
-    $("colCorrect").value = th.correct_bg;
-    $("colOpt").value = th.opt_bg;
+    if (th) {
+      $("colBg").value = th.bg;
+      $("colAccent").value = th.accent;
+      $("colText").value = th.text;
+      $("colCorrect").value = th.correct_bg;
+      $("colOpt").value = th.opt_bg;
+    }
     scheduleCanvasRender();
     scheduleAutoSave();
   });
 });
 
 const SLIDER_MAP = [
-  ["slMusicVol", "valMusicVol", (v) => Math.round(v * 100) + "%"],
-  ["slSfxVol", "valSfxVol", (v) => Math.round(v * 100) + "%"],
-  ["slVoiceVol", "valVoiceVol", (v) => Math.round(v * 100) + "%"],
-  ["slQRead", "valQRead", (v) => v + " ث"],
-  ["slTimer", "valTimer", (v) => v + " ث"],
-  ["slAnsHold", "valAnsHold", (v) => v + " ث"],
-  ["slExpHold", "valExpHold", (v) => v + " ث"],
-  ["slQSize", "valQSize", (v) => v],
-  ["slOptSize", "valOptSize", (v) => v],
-  ["slExpSize", "valExpSize", (v) => v],
-  ["slWmOpacity", "valWmOpacity", (v) => Math.round(v * 100) + "%"]
+  ["slTextScale", "valTextScale", (v) => {
+    const pct = Math.round(parseFloat(v) * 100);
+    return pct >= 100 ? "100% (أقصى حجم)" : `${pct}%`;
+  }],
+  ["slMusicVol", "valMusicVol", (v) => `${Math.round(v * 100)}%`],
+  ["slSfxVol", "valSfxVol", (v) => `${Math.round(v * 100)}%`],
+  ["slVoiceVol", "valVoiceVol", (v) => `${Math.round(v * 100)}%`],
+  ["slQRead", "valQRead", (v) => `${v} ث`],
+  ["slTimer", "valTimer", (v) => `${v} ث`],
+  ["slAnsHold", "valAnsHold", (v) => `${v} ث`],
+  ["slExpHold", "valExpHold", (v) => `${v} ث`],
+  ["slQSize", "valQSize", (v) => `${v}px`],
+  ["slOptSize", "valOptSize", (v) => `${v}px`],
+  ["slExpSize", "valExpSize", (v) => `${v}px`],
+  ["slWmOpacity", "valWmOpacity", (v) => `${Math.round(v * 100)}%`]
 ];
 
 SLIDER_MAP.forEach(([slId, valId, fmt]) => {
@@ -1046,212 +1390,267 @@ SLIDER_MAP.forEach(([slId, valId, fmt]) => {
   });
 });
 
-function refreshParsed() {
-  PARSED_QS = parseQuestionsText($("inQuestions").value);
-  const txt = PARSED_QS.length === 1 ? "سؤال واحد" : `${PARSED_QS.length} سؤال`;
-  $("badgeQ").textContent = txt;
-  $("easyBadgeQ").textContent = txt;
-  if (CUR_IDX >= PARSED_QS.length) CUR_IDX = 0;
-  scheduleCanvasRender();
-}
-
-$("inQuestions").addEventListener("input", refreshParsed);
-
-$("btnPrevQ").addEventListener("click", () => {
-  if (IS_PLAYING_PREVIEW) stopAnimatedPreview();
-  if (!PARSED_QS.length) return;
-  setPreviewScene("question");
-  CUR_IDX = (CUR_IDX - 1 + PARSED_QS.length) % PARSED_QS.length;
-  scheduleCanvasRender();
-});
-
-$("btnNextQ").addEventListener("click", () => {
-  if (IS_PLAYING_PREVIEW) stopAnimatedPreview();
-  if (!PARSED_QS.length) return;
-  setPreviewScene("question");
-  CUR_IDX = (CUR_IDX + 1) % PARSED_QS.length;
-  scheduleCanvasRender();
-});
-
-$("btnPlayPreview").addEventListener("click", toggleAnimatedPreview);
-
+// Audio Test Button
 $("btnTestAudio").addEventListener("click", () => {
   if (IS_TESTING_AUDIO) {
     stopPreviewAudio();
     IS_TESTING_AUDIO = false;
-    $("btnTestAudio").textContent = "🔊 تجربة الصوت";
+    $("btnTestAudio").textContent = "🔊 تجربة";
     return;
   }
   const cfg = buildConfig();
   const pcm = buildFullSoundtrack({
-    totalSec: 5.5,
-    sfxEvents: [[0.2, "q_in"], [1.2, "opt_pop"], [2.2, "tick"], [3.2, "ding"], [4.0, "lift"]],
+    totalSec: 5.0,
+    sfxEvents: [[0.2, "q_in"], [1.1, "opt_pop"], [2.0, "tick"], [2.9, "ding"], [3.7, "lift"]],
     musicVol: cfg.musicVol,
     sfxVol: cfg.sfxVol,
     musicStyle: cfg.musicStyle,
     customMusicPcm: CUSTOM_MUSIC_PCM
   });
   IS_TESTING_AUDIO = true;
-  $("btnTestAudio").textContent = "⏹️ إيقاف الصوت";
+  $("btnTestAudio").textContent = "⏹️ إيقاف";
   playPcmBuffer(pcm, () => {
     IS_TESTING_AUDIO = false;
-    $("btnTestAudio").textContent = "🔊 تجربة الصوت";
+    $("btnTestAudio").textContent = "🔊 تجربة";
   });
 });
 
-$("templatePreview").textContent = QUESTION_TEMPLATE;
+// =========================================================================
+// 7. ALL 6 FREE VOICEOVER ENGINES + MIC RECORDER + MP3 UPLOAD
+// =========================================================================
 
-$("btnCopyTemplate").addEventListener("click", async () => {
-  try {
-    await navigator.clipboard.writeText(QUESTION_TEMPLATE);
-    showToast("📋 تم نسخ قالب السؤال للحافظة");
-  } catch (_) {
-    $("inQuestions").value = QUESTION_TEMPLATE;
-    refreshParsed();
-    showToast("📋 تم إدراج قالب السؤال في المربع");
+function setVoiceProvider(provider) {
+  STATE.voiceProvider = provider || "none";
+  $("voiceProviderGrid").querySelectorAll(".voice-card").forEach((b) => {
+    b.classList.toggle("active", b.dataset.voice === STATE.voiceProvider);
+  });
+  $("badgeVoice").textContent = VOICE_LABELS[STATE.voiceProvider] || "صامت";
+
+  const isNone = STATE.voiceProvider === "none";
+  $("voiceCommonControls").hidden = isNone;
+  $("panelVoiceEdge").hidden = STATE.voiceProvider !== "edge";
+  $("panelVoiceGemini").hidden = STATE.voiceProvider !== "gemini";
+  $("panelVoiceAzure").hidden = STATE.voiceProvider !== "azure";
+  $("panelVoiceGcloud").hidden = STATE.voiceProvider !== "google_cloud";
+  $("panelVoiceRecord").hidden = STATE.voiceProvider !== "record_upload";
+
+  updateSummaryMetrics();
+  scheduleAutoSave();
+}
+
+$("voiceProviderGrid").querySelectorAll(".voice-card").forEach((btn) => {
+  btn.addEventListener("click", () => setVoiceProvider(btn.dataset.voice));
+});
+
+function updateMicStatusUI() {
+  const q = PARSED_QS[CUR_IDX];
+  const qNum = q?.num || 1;
+  $("micCurQLabel").textContent = `س ${qNum}`;
+  $("micCurExpLabel").textContent = `س ${qNum}`;
+
+  const rec = RECORDED_VOICE_MAP.get(qNum);
+  const up = UPLOADED_VOICE_MAP.get(qNum);
+  const qClip = rec?.q || up?.q;
+  const expClip = rec?.exp || up?.exp || up?.full;
+
+  $("micQStatus").textContent = qClip ? `✅ جاهز (${qClip.duration.toFixed(1)} ث)` : "لم يتم التسجيل";
+  $("btnDelRecQ").hidden = !rec?.q;
+
+  $("micExpStatus").textContent = expClip ? `✅ جاهز (${expClip.duration.toFixed(1)} ث)` : "لم يتم التسجيل";
+  $("btnDelRecExp").hidden = !rec?.exp;
+}
+
+async function toggleMicRecording(part) {
+  const q = PARSED_QS[CUR_IDX];
+  if (!q) {
+    showToast("⚠️ أضف سؤالاً أولاً للتسجيل");
+    return;
   }
-});
+  const btn = part === "q" ? $("btnRecQ") : $("btnRecExp");
 
-$("btnLoadM2").addEventListener("click", () => {
-  $("inQuestions").value = SAMPLES.model2;
-  $("inQFrom").value = 1;
-  $("inQTo").value = 10;
-  $("inTotalDisp").value = 10;
-  $("inTopTitle").value = "النموذج الاسترشادي | مراجعة الكيمياء";
-  CUR_IDX = 0;
-  refreshParsed();
-  if (STATE.uiMode === "easy") syncEasyControlsFromMaster();
-  showToast("📘 تم تحميل نموذج الكيمياء (10 أسئلة)");
-});
+  if (ACTIVE_RECORDER && ACTIVE_REC_TARGET?.part === part) {
+    ACTIVE_RECORDER.stop();
+    return;
+  }
+  if (ACTIVE_RECORDER) ACTIVE_RECORDER.stop();
 
-$("btnLoadElec").addEventListener("click", () => {
-  $("inQuestions").value = SAMPLES.electrochem;
-  $("inQFrom").value = 1;
-  $("inQTo").value = 1;
-  $("inTotalDisp").value = 0;
-  $("inTopTitle").value = "ليلة الامتحان | الكيمياء الكهربية";
-  CUR_IDX = 0;
-  refreshParsed();
-  if (STATE.uiMode === "easy") syncEasyControlsFromMaster();
-  showToast("⚡ تم تحميل مثال الكيمياء الكهربية");
-});
+  if (!navigator.mediaDevices?.getUserMedia) {
+    showToast("❌ المتصفح لا يدعم التسجيل بالميكروفون");
+    return;
+  }
 
-$("btnLoadGeneral").addEventListener("click", () => {
-  $("inQuestions").value = SAMPLES.general;
-  $("inQFrom").value = 1;
-  $("inQTo").value = 3;
-  $("inTotalDisp").value = 3;
-  $("inTopTitle").value = "مراجعة عامة | فيزياء وأحياء";
-  CUR_IDX = 0;
-  refreshParsed();
-  if (STATE.uiMode === "easy") syncEasyControlsFromMaster();
-  showToast("🌍 تم تحميل مثال عام (فيزياء وأحياء)");
-});
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const chunks = [];
+    const mr = new MediaRecorder(stream);
+    ACTIVE_RECORDER = mr;
+    ACTIVE_REC_TARGET = { qNum: q.num, part };
 
-$("inTxtFile").addEventListener("change", (e) => {
-  const f = e.target.files[0];
-  if (!f) return;
-  const r = new FileReader();
-  r.onload = () => {
-    $("inQuestions").value = r.result;
-    refreshParsed();
-    $("inQFrom").value = 1;
-    $("inQTo").value = PARSED_QS.length || 10;
-    showToast(`✅ تم تحميل ${PARSED_QS.length} سؤال من الملف`);
-  };
-  r.readAsText(f, "utf-8");
-});
+    btn.textContent = "⏹️ إيقاف";
+    btn.classList.remove("btn-primary");
+    btn.classList.add("btn-danger");
 
-async function handleDiagramFiles(fileList) {
-  ASSETS.diagramMap.clear();
-  const files = Array.from(fileList || []);
-  for (const f of files) {
-    const nums = toEngDigits(f.name).match(/\d+/);
-    if (nums) {
+    mr.ondataavailable = (e) => { if (e.data?.size > 0) chunks.push(e.data); };
+    mr.onstop = async () => {
+      stream.getTracks().forEach((t) => t.stop());
+      btn.textContent = "⏺️ سجل";
+      btn.classList.remove("btn-danger");
+      btn.classList.add("btn-primary");
+      ACTIVE_RECORDER = null;
+      const target = ACTIVE_REC_TARGET;
+      ACTIVE_REC_TARGET = null;
+
+      if (!chunks.length || !target) return;
       try {
-        const img = await loadImageFile(f);
-        ASSETS.diagramMap.set(parseInt(nums[0], 10), img);
-      } catch (_) {}
+        const blob = new Blob(chunks, { type: mr.mimeType || "audio/webm" });
+        const decoded = await decodeAudioBufferToPcm(await blob.arrayBuffer());
+        const existing = RECORDED_VOICE_MAP.get(target.qNum) || {};
+        existing[target.part] = decoded;
+        RECORDED_VOICE_MAP.set(target.qNum, existing);
+        updateMicStatusUI();
+        renderFilmstrip();
+        updateSummaryMetrics();
+        showToast(`✅ تم حفظ التسجيل (${decoded.duration.toFixed(1)} ث)`);
+      } catch (_) {
+        showToast("❌ تعذر معالجة التسجيل الصوتي");
+      }
+    };
+    mr.start();
+    showToast("🎙️ جاري التسجيل... اضغط إيقاف عند الانتهاء");
+  } catch (_) {
+    showToast("❌ يرجى السماح بالوصول للميكروفون");
+  }
+}
+
+$("btnRecQ").addEventListener("click", () => toggleMicRecording("q"));
+$("btnRecExp").addEventListener("click", () => toggleMicRecording("exp"));
+
+$("btnDelRecQ").addEventListener("click", () => {
+  const qNum = PARSED_QS[CUR_IDX]?.num;
+  if (qNum && RECORDED_VOICE_MAP.has(qNum)) {
+    delete RECORDED_VOICE_MAP.get(qNum).q;
+    if (!RECORDED_VOICE_MAP.get(qNum).exp) RECORDED_VOICE_MAP.delete(qNum);
+    updateMicStatusUI();
+    renderFilmstrip();
+    updateSummaryMetrics();
+    showToast("🗑️ تم حذف تسجيل السؤال");
+  }
+});
+
+$("btnDelRecExp").addEventListener("click", () => {
+  const qNum = PARSED_QS[CUR_IDX]?.num;
+  if (qNum && RECORDED_VOICE_MAP.has(qNum)) {
+    delete RECORDED_VOICE_MAP.get(qNum).exp;
+    if (!RECORDED_VOICE_MAP.get(qNum).q) RECORDED_VOICE_MAP.delete(qNum);
+    updateMicStatusUI();
+    renderFilmstrip();
+    updateSummaryMetrics();
+    showToast("🗑️ تم حذف تسجيل التعليل");
+  }
+});
+
+$("inVoiceFiles").addEventListener("change", async (e) => {
+  const files = Array.from(e.target.files || []);
+  if (!files.length) return;
+  $("voiceFilesInfo").textContent = "⏳ جاري قراءة الملفات الصوتية...";
+  let loaded = 0;
+
+  for (const f of files) {
+    const cleanName = toEngDigits(f.name).toLowerCase();
+    const numMatch = cleanName.match(/\d+/);
+    if (!numMatch) continue;
+    const qNum = parseInt(numMatch[0], 10);
+    try {
+      const decoded = await decodeAudioBufferToPcm(await f.arrayBuffer());
+      const entry = UPLOADED_VOICE_MAP.get(qNum) || {};
+      if (/_q\b|question|سؤال/.test(cleanName)) entry.q = decoded;
+      else if (/_exp\b|exp|شرح|تعليل/.test(cleanName)) entry.exp = decoded;
+      else entry.full = decoded;
+      UPLOADED_VOICE_MAP.set(qNum, entry);
+      loaded++;
+    } catch (_) {}
+  }
+
+  $("voiceFilesInfo").textContent = loaded ? `✅ تم تجهيز ${loaded} ملف صوتي` : "⚠️ لم يتم التعرف على أرقام الأسئلة";
+  $("btnClearVoiceFiles").style.display = loaded ? "inline" : "none";
+  updateMicStatusUI();
+  renderFilmstrip();
+  updateSummaryMetrics();
+});
+
+$("btnClearVoiceFiles").addEventListener("click", () => {
+  UPLOADED_VOICE_MAP.clear();
+  $("inVoiceFiles").value = "";
+  $("voiceFilesInfo").textContent = "";
+  $("btnClearVoiceFiles").style.display = "none";
+  updateMicStatusUI();
+  renderFilmstrip();
+  updateSummaryMetrics();
+});
+
+function downloadColabTtsScript() {
+  const sel = getSelectedQuestions();
+  if (!sel.length) {
+    showToast("⚠️ أضف أسئلة أولاً");
+    return;
+  }
+  const script = buildColabBatchTtsScript(sel, $("selEdgeVoice").value, STATE.voiceScope);
+  const blob = new Blob([script], { type: "text/x-python;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "generate_quiz_voices_colab.py";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+  showToast(`📥 تم تحميل سكربت Colab لـ ${sel.length} سؤال`);
+}
+
+$("btnDownloadColabTts").addEventListener("click", downloadColabTtsScript);
+$("btnDownloadColabTts2").addEventListener("click", downloadColabTtsScript);
+
+$("btnTestVoice").addEventListener("click", async () => {
+  const q = PARSED_QS[CUR_IDX];
+  if (!q) return showToast("⚠️ أضف سؤالاً أولاً");
+  const vCfg = getVoiceConfig();
+  if (vCfg.provider === "none") return showToast("اختر مصدر صوت أولاً");
+
+  if (vCfg.provider === "record_upload") {
+    const localMap = buildLocalVoiceMap([q]);
+    const clip = localMap.get(q.num)?.q || localMap.get(q.num)?.exp;
+    if (!clip) return showToast("⚠️ سجّل صوتك أو ارفع ملف MP3 لهذا السؤال أولاً");
+    playPcmBuffer(clip.pcm);
+    showToast("🔊 جاري تشغيل الصوت المسجّل...");
+    return;
+  }
+
+  const btn = $("btnTestVoice");
+  btn.disabled = true;
+  const orig = btn.textContent;
+  btn.textContent = "⏳ جاري توليد الصوت...";
+  try {
+    const scripts = buildQuestionScripts(q, vCfg.scope);
+    const res = await synthesizeTextSegment(scripts.qScript || scripts.expScript, vCfg);
+    if (res?.pcm) {
+      playPcmBuffer(res.pcm);
+      showToast(`🔊 صوت طبيعي جاهز (${res.duration.toFixed(1)} ث)`);
     }
-  }
-  $("diagInfo").textContent = files.length ? `✅ تم تحميل ${ASSETS.diagramMap.size} صورة رسم للأسئلة` : "";
-  $("btnClearDiag").style.display = files.length ? "inline" : "none";
-  scheduleCanvasRender();
-}
-
-$("inDiagFiles").addEventListener("change", (e) => handleDiagramFiles(e.target.files));
-
-$("btnClearDiag").addEventListener("click", () => {
-  ASSETS.diagramMap.clear();
-  $("inDiagFiles").value = "";
-  $("diagInfo").textContent = "";
-  $("btnClearDiag").style.display = "none";
-  scheduleCanvasRender();
-});
-
-$("inMusicFile").addEventListener("change", async (e) => {
-  const f = e.target.files[0];
-  if (!f) return;
-  $("musicInfo").textContent = "⏳ جاري قراءة ملف الصوت...";
-  try {
-    CUSTOM_MUSIC_PCM = await decodeCustomMusicFile(f);
-    $("musicInfo").textContent = `✅ موسيقى مخصصة: ${f.name}`;
-    $("btnClearMusic").style.display = "inline";
-    showToast("🎵 تم تجهيز ملف الموسيقى الخاص بك");
   } catch (err) {
-    CUSTOM_MUSIC_PCM = null;
-    $("musicInfo").textContent = "";
-    showToast("❌ تعذر قراءة ملف الصوت، جرب MP3 أو WAV");
+    alert(`❌ تعذر تجربة الصوت:\n${err?.message || err}`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = orig;
   }
 });
 
-$("btnClearMusic").addEventListener("click", () => {
-  CUSTOM_MUSIC_PCM = null;
-  $("inMusicFile").value = "";
-  $("musicInfo").textContent = "";
-  $("btnClearMusic").style.display = "none";
-});
-
-function updateBrandInfo() {
-  const l = $("inLogoFile").files[0]?.name || $("easyLogoFile").files[0]?.name;
-  const q = $("inQrFile").files[0]?.name;
-  const info = [l ? `لوجو: ${l}` : "", q ? `QR: ${q}` : ""].filter(Boolean).join(" | ");
-  $("brandFilesInfo").textContent = info;
-  $("btnClearBrand").style.display = info ? "inline" : "none";
-}
-
-$("inLogoFile").addEventListener("change", async (e) => {
-  try {
-    ASSETS.logoImg = await loadImageFile(e.target.files[0]);
-    updateBrandInfo();
-    scheduleCanvasRender();
-  } catch (_) {
-    showToast("❌ تعذر تحميل صورة اللوجو");
-  }
-});
-
-$("inQrFile").addEventListener("change", async (e) => {
-  try {
-    ASSETS.qrImg = await loadImageFile(e.target.files[0]);
-    updateBrandInfo();
-    scheduleCanvasRender();
-  } catch (_) {
-    showToast("❌ تعذر تحميل صورة QR");
-  }
-});
-
-$("btnClearBrand").addEventListener("click", () => {
-  ASSETS.logoImg = null;
-  ASSETS.qrImg = null;
-  $("inLogoFile").value = "";
-  $("easyLogoFile").value = "";
-  $("inQrFile").value = "";
-  updateBrandInfo();
-  scheduleCanvasRender();
+$("btnTestBrowserVoice").addEventListener("click", () => {
+  const q = PARSED_QS[CUR_IDX];
+  if (!q) return;
+  const scripts = buildQuestionScripts(q, STATE.voiceScope);
+  const ok = speakBrowserPreview(`${scripts.qScript} ${scripts.expScript}`);
+  showToast(ok ? "🌐 جاري النطق الفوري أوفلاين (للمعاينة فقط)" : "❌ المتصفح لا يدعم النطق الأوفلاين");
 });
 
 // =========================================================================
-// EXPORT HANDLER (Browser WebCodecs MP4 + Voiceover OR Docker Server Engine)
+// 8. EXPORT PIPELINE (Browser WebCodecs MP4 OR Server Playwright+FFmpeg)
 // =========================================================================
 
 function buildServerFormData() {
@@ -1290,6 +1689,8 @@ function buildServerFormData() {
     exp_hold_sec: cfg.expHoldSec,
     size_key: cfg.sizeKey,
     font_family: cfg.fontFamily,
+    auto_max_text: cfg.autoMaxText,
+    text_scale: cfg.textScale,
     q_size: cfg.qSize,
     opt_size: cfg.optSize,
     exp_size: cfg.expSize,
@@ -1315,12 +1716,9 @@ function buildServerFormData() {
   };
   fd.append("config_json", JSON.stringify(payload));
   if ($("inMusicFile").files[0]) fd.append("custom_music", $("inMusicFile").files[0]);
-  if ($("inLogoFile").files[0] || $("easyLogoFile").files[0]) {
-    fd.append("logo_file", $("inLogoFile").files[0] || $("easyLogoFile").files[0]);
-  }
+  if ($("inLogoFile").files[0]) fd.append("logo_file", $("inLogoFile").files[0]);
   if ($("inQrFile").files[0]) fd.append("qr_file", $("inQrFile").files[0]);
-  const diagFiles = $("inDiagFiles").files.length ? $("inDiagFiles").files : $("easyDiagFiles").files;
-  for (const f of diagFiles) fd.append("diag_images", f);
+  for (const f of $("inDiagFiles").files) fd.append("diag_images", f);
   return fd;
 }
 
@@ -1328,30 +1726,34 @@ $("btnCancelExport").addEventListener("click", () => {
   if (EXPORT_ABORT) EXPORT_ABORT.abort();
 });
 
-$("btnExport").addEventListener("click", async () => {
-  if (IS_PLAYING_PREVIEW) stopAnimatedPreview();
+$("btnCloseResult").addEventListener("click", () => {
+  $("exportStageCard").hidden = true;
+  $("exportResultView").hidden = true;
+});
 
+async function runExport() {
+  if (IS_PLAYING_PREVIEW) stopAnimatedPreview();
   const selected = getSelectedQuestions();
   if (!selected.length) {
     showToast("⚠️ من فضلك أضف الأسئلة أولاً");
     return;
   }
 
-  const btn = $("btnExport");
-  btn.disabled = true;
-  $("statusPill").textContent = "جاري التصدير...";
-  $("statusPill").className = "status-pill busy";
-  $("progressBox").style.display = "block";
-  $("resultBox").style.display = "none";
-  $("progBar").style.width = "4%";
-  $("progText").textContent = "⏳ جاري بدء التصدير...";
+  $("btnExport").disabled = true;
+  $("btnTopExport").disabled = true;
+  $("exportStageCard").hidden = false;
+  $("exportProgressView").hidden = false;
+  $("exportResultView").hidden = true;
+  $("progBar").value = 4;
+  $("progText").textContent = "جاري بدء تصدير الفيديو...";
+  $("exportStageCard").scrollIntoView({ behavior: "smooth", block: "nearest" });
 
   EXPORT_ABORT = new AbortController();
 
   try {
     const onProgress = (pct, msg) => {
-      $("progBar").style.width = `${Math.max(4, Math.min(100, pct))}%`;
-      $("progText").textContent = `⏳ ${msg}`;
+      $("progBar").value = Math.max(4, Math.min(100, pct));
+      $("progText").textContent = msg;
     };
 
     if (STATE.engineMode === "server") {
@@ -1361,13 +1763,13 @@ $("btnExport").addEventListener("click", async () => {
         onProgress,
         signal: EXPORT_ABORT.signal
       });
-      $("progressBox").style.display = "none";
-      $("resultBox").style.display = "block";
+      $("exportProgressView").hidden = true;
+      $("exportResultView").hidden = false;
       $("resVideo").src = srvRes.streamUrl;
       $("resDownload").href = srvRes.downloadUrl;
       $("resDownload").download = srvRes.filename;
       $("resMeta").innerHTML = srvRes.metaHtml;
-      $("btnShareVideo").style.display = "none";
+      $("btnShareVideo").hidden = true;
     } else {
       const voiceCfg = getVoiceConfig();
       const voiceTracksMap = await prepareVoiceTracksForQuestions({
@@ -1394,48 +1796,43 @@ $("btnExport").addEventListener("click", async () => {
       LAST_VIDEO_NAME = res.filename;
       LAST_VIDEO_URL = URL.createObjectURL(res.blob);
 
-      const voiceBadge = voiceTracksMap && voiceTracksMap.size > 0
-        ? ` | 🎙️ مع تعليق صوتي (${VOICE_LABELS[voiceCfg.provider] || "صوت"})`
+      const voiceBadge = voiceTracksMap?.size > 0
+        ? ` • 🎙️ ${VOICE_LABELS[voiceCfg.provider] || "تعليق صوتي"}`
         : "";
 
-      $("progressBox").style.display = "none";
-      $("resultBox").style.display = "block";
+      $("exportProgressView").hidden = true;
+      $("exportResultView").hidden = false;
       $("resVideo").src = LAST_VIDEO_URL;
       $("resDownload").href = LAST_VIDEO_URL;
       $("resDownload").download = res.filename;
       $("resMeta").innerHTML =
-        `✅ فيديو حقيقي جاهز لواتساب ويوتيوب بدون أي سيرفر!<br>` +
-        `⏱️ المدة: <b dir="ltr" style="unicode-bidi:isolate">${fmtMMSS(res.durationSec)}</b> (${res.durationSec.toFixed(1)} ثانية) | ` +
-        `📐 الدقة: <b dir="ltr" style="unicode-bidi:isolate">${res.width}×${res.height}</b> | ` +
-        `💾 الحجم: <b dir="ltr" style="unicode-bidi:isolate">${res.sizeMb} MB</b> | 🎞️ <span dir="ltr" style="unicode-bidi:isolate">${res.codecsLabel}</span>${voiceBadge}`;
+        `✅ فيديو MP4 قياسي جاهز لواتساب ويوتيوب!<br>` +
+        `⏱️ المدة: <b dir="ltr">${fmtMMSS(res.durationSec)}</b> (${res.durationSec.toFixed(1)} ث) • ` +
+        `📐 الدقة: <b dir="ltr">${res.width}×${res.height}</b> • ` +
+        `💾 الحجم: <b dir="ltr">${res.sizeMb} MB</b> • <span dir="ltr">${res.codecsLabel}</span>${voiceBadge}`;
 
       const testFile = new File([res.blob], res.filename, { type: res.mimeType });
-      if (navigator.canShare && navigator.canShare({ files: [testFile] })) {
-        $("btnShareVideo").style.display = "inline-flex";
-      } else {
-        $("btnShareVideo").style.display = "none";
-      }
+      $("btnShareVideo").hidden = !(navigator.canShare && navigator.canShare({ files: [testFile] }));
     }
 
-    $("statusPill").textContent = "تم التصدير ✓";
-    $("statusPill").className = "status-pill";
-    showToast("✅ تم إنتاج الفيديو بنجاح!");
+    showToast("✅ تم إنتاج الفيديو MP4 بنجاح!");
   } catch (err) {
-    $("progressBox").style.display = "none";
+    $("exportProgressView").hidden = true;
+    $("exportStageCard").hidden = true;
     if (err?.name === "AbortError") {
-      $("statusPill").textContent = "تم الإلغاء";
-      $("statusPill").className = "status-pill";
       showToast("تم إلغاء التصدير");
     } else {
-      $("statusPill").textContent = "خطأ";
-      $("statusPill").className = "status-pill error";
       alert(`❌ حدث خطأ أثناء التصدير:\n${err?.message || err}`);
     }
   } finally {
     EXPORT_ABORT = null;
-    btn.disabled = false;
+    $("btnExport").disabled = false;
+    $("btnTopExport").disabled = false;
   }
-});
+}
+
+$("btnExport").addEventListener("click", runExport);
+$("btnTopExport").addEventListener("click", runExport);
 
 $("btnShareVideo").addEventListener("click", async () => {
   if (!LAST_VIDEO_BLOB) return;
@@ -1446,13 +1843,14 @@ $("btnShareVideo").addEventListener("click", async () => {
 });
 
 // =========================================================================
-// PERSISTENCE (LocalStorage + Preset Export/Import)
+// 9. PERSISTENCE (LocalStorage + JSON Preset Export/Import)
 // =========================================================================
 
 function collectSettings() {
   return {
     state: { ...STATE },
-    proSnapshot: PRO_SNAPSHOT,
+    chkAutoMaxText: $("chkAutoMaxText").checked,
+    slTextScale: $("slTextScale").value,
     chkHlKw: $("chkHlKw").checked,
     chkCustomColors: $("chkCustomColors").checked,
     colBg: $("colBg").value,
@@ -1500,96 +1898,89 @@ function collectSettings() {
   };
 }
 
-function setChipActive(containerId, val) {
+function setGroupActive(containerId, val) {
   const box = $(containerId);
   if (!box || !val) return;
-  box.querySelectorAll(".chip, .swatch").forEach((el) => {
+  box.querySelectorAll("[data-val]").forEach((el) => {
     el.classList.toggle("active", el.dataset.val === val);
   });
 }
 
 function applySettings(s) {
   if (!s || typeof s !== "object") return;
-  if (s.proSnapshot) PRO_SNAPSHOT = s.proSnapshot;
   if (s.state) {
-    const savedUiMode = s.state.uiMode || "pro";
     Object.assign(STATE, s.state);
-    STATE.uiMode = "pro"; // Apply controls first, then switch UI mode cleanly
-    setChipActive("chipsAnswerMode", STATE.answerMode);
-    $("badgeTheme").textContent = STATE.answerMode === "lift" ? "صعود الإجابة" : "كلاسيكي";
-    setChipActive("chipsExpLayout", STATE.expLayout);
-    setChipActive("themeSwatches", STATE.theme);
-    setChipActive("chipsMusic", STATE.musicStyle);
-    $("badgeMusic").textContent = MUSIC_LABELS[STATE.musicStyle] || STATE.musicStyle;
-    setChipActive("chipsSize", STATE.sizeKey);
-    $("badgeSize").textContent = STATE.sizeKey;
-    setChipActive("chipsFont", STATE.fontFamily);
-    setChipActive("chipsPattern", STATE.pattern);
-    setChipActive("chipsTimerStyle", STATE.timerStyle);
-    setChipActive("chipsTrans", STATE.transition);
-    setChipActive("chipsWmPos", STATE.wmPos);
-    setChipActive("chipsVoiceScope", STATE.voiceScope);
-    setChipActive("chipsEngineMode", STATE.engineMode);
-    $("serverUrlWrap").style.display = STATE.engineMode === "server" ? "block" : "none";
+    setGroupActive("chipsSize", STATE.sizeKey);
+    setGroupActive("chipsAnswerMode", STATE.answerMode);
+    setGroupActive("chipsExpLayout", STATE.expLayout);
+    setGroupActive("themeSwatches", STATE.theme);
+    setGroupActive("chipsMusic", STATE.musicStyle);
+    setGroupActive("chipsFont", STATE.fontFamily);
+    setGroupActive("chipsPattern", STATE.pattern);
+    setGroupActive("chipsTimerStyle", STATE.timerStyle);
+    setGroupActive("chipsTrans", STATE.transition);
+    setGroupActive("chipsWmPos", STATE.wmPos);
+    setGroupActive("chipsVoiceScope", STATE.voiceScope);
+    setGroupActive("chipsEngineMode", STATE.engineMode);
+    $("serverUrlWrap").hidden = STATE.engineMode !== "server";
     setVoiceProvider(STATE.voiceProvider || "none");
-
-    const setVal = (id, v) => { if (v !== undefined && $(id)) $(id).value = v; };
-    const setChk = (id, v) => { if (v !== undefined && $(id)) $(id).checked = !!v; };
-
-    setChk("chkHlKw", s.chkHlKw);
-    setChk("chkCustomColors", s.chkCustomColors);
-    setVal("colBg", s.colBg);
-    setVal("colAccent", s.colAccent);
-    setVal("colText", s.colText);
-    setVal("colCorrect", s.colCorrect);
-    setVal("colOpt", s.colOpt);
-    setVal("slMusicVol", s.slMusicVol);
-    setVal("slSfxVol", s.slSfxVol);
-    setVal("slVoiceVol", s.slVoiceVol);
-    setChk("chkAutoDuck", s.chkAutoDuck);
-    setChk("chkAutoTiming", s.chkAutoTiming);
-    setVal("slQRead", s.slQRead);
-    setVal("slTimer", s.slTimer);
-    setVal("slAnsHold", s.slAnsHold);
-    setVal("slExpHold", s.slExpHold);
-    setVal("slQSize", s.slQSize);
-    setVal("slOptSize", s.slOptSize);
-    setVal("slExpSize", s.slExpSize);
-    setVal("inTopTitle", s.inTopTitle);
-    setVal("inFootRight", s.inFootRight);
-    setVal("inFootCenter", s.inFootCenter);
-    setChk("chkProgLine", s.chkProgLine);
-    setChk("chkIntro", s.chkIntro);
-    setVal("inIntroTitle", s.inIntroTitle);
-    setVal("inIntroSub", s.inIntroSub);
-    setChk("chkOutro", s.chkOutro);
-    setVal("inOutroTitle", s.inOutroTitle);
-    setVal("inOutroSub", s.inOutroSub);
-    setVal("inWmText", s.inWmText);
-    setVal("slWmOpacity", s.slWmOpacity);
-    setVal("inServerUrl", s.inServerUrl);
-    setVal("selEdgeVoice", s.selEdgeVoice);
-    setVal("selEdgeRate", s.selEdgeRate);
-    setVal("inEdgeServerUrl", s.inEdgeServerUrl);
-    setVal("inGeminiKey", s.inGeminiKey);
-    setVal("selGeminiVoice", s.selGeminiVoice);
-    setVal("selGeminiStyle", s.selGeminiStyle);
-    setVal("selGeminiModel", s.selGeminiModel);
-    setVal("inAzureKey", s.inAzureKey);
-    setVal("inAzureRegion", s.inAzureRegion);
-    setVal("selAzureVoice", s.selAzureVoice);
-    setVal("inGcloudKey", s.inGcloudKey);
-    setVal("selGcloudVoice", s.selGcloudVoice);
-
-    SLIDER_MAP.forEach(([slId, valId, fmt]) => {
-      if ($(slId) && $(valId)) $(valId).textContent = fmt($(slId).value);
-    });
-
-    if (savedUiMode === "easy") {
-      setUiMode("easy", { announce: false });
-    }
   }
 
+  const setVal = (id, v) => { if (v !== undefined && $(id)) $(id).value = v; };
+  const setChk = (id, v) => { if (v !== undefined && $(id)) $(id).checked = !!v; };
+
+  setChk("chkAutoMaxText", s.chkAutoMaxText ?? true);
+  setVal("slTextScale", s.slTextScale ?? "1.0");
+  setChk("chkHlKw", s.chkHlKw);
+  setChk("chkCustomColors", s.chkCustomColors);
+  setVal("colBg", s.colBg);
+  setVal("colAccent", s.colAccent);
+  setVal("colText", s.colText);
+  setVal("colCorrect", s.colCorrect);
+  setVal("colOpt", s.colOpt);
+  setVal("slMusicVol", s.slMusicVol);
+  setVal("slSfxVol", s.slSfxVol);
+  setVal("slVoiceVol", s.slVoiceVol);
+  setChk("chkAutoDuck", s.chkAutoDuck);
+  setChk("chkAutoTiming", s.chkAutoTiming);
+  setVal("slQRead", s.slQRead);
+  setVal("slTimer", s.slTimer);
+  setVal("slAnsHold", s.slAnsHold);
+  setVal("slExpHold", s.slExpHold);
+  setVal("slQSize", s.slQSize);
+  setVal("slOptSize", s.slOptSize);
+  setVal("slExpSize", s.slExpSize);
+  setVal("inTopTitle", s.inTopTitle);
+  setVal("inFootRight", s.inFootRight);
+  setVal("inFootCenter", s.inFootCenter);
+  setChk("chkProgLine", s.chkProgLine);
+  setChk("chkIntro", s.chkIntro);
+  setVal("inIntroTitle", s.inIntroTitle);
+  setVal("inIntroSub", s.inIntroSub);
+  setChk("chkOutro", s.chkOutro);
+  setVal("inOutroTitle", s.inOutroTitle);
+  setVal("inOutroSub", s.inOutroSub);
+  setVal("inWmText", s.inWmText);
+  setVal("slWmOpacity", s.slWmOpacity);
+  setVal("inServerUrl", s.inServerUrl);
+  setVal("selEdgeVoice", s.selEdgeVoice);
+  setVal("selEdgeRate", s.selEdgeRate);
+  setVal("inEdgeServerUrl", s.inEdgeServerUrl);
+  setVal("inGeminiKey", s.inGeminiKey);
+  setVal("selGeminiVoice", s.selGeminiVoice);
+  setVal("selGeminiStyle", s.selGeminiStyle);
+  setVal("selGeminiModel", s.selGeminiModel);
+  setVal("inAzureKey", s.inAzureKey);
+  setVal("inAzureRegion", s.inAzureRegion);
+  setVal("selAzureVoice", s.selAzureVoice);
+  setVal("inGcloudKey", s.inGcloudKey);
+  setVal("selGcloudVoice", s.selGcloudVoice);
+
+  SLIDER_MAP.forEach(([slId, valId, fmt]) => {
+    if ($(slId) && $(valId)) $(valId).textContent = fmt($(slId).value);
+  });
+
+  syncMaxFitControlsUI();
   updateEngineBadge();
   scheduleCanvasRender();
 }
@@ -1597,7 +1988,7 @@ function applySettings(s) {
 function saveSettingsNow(showNotice) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(collectSettings()));
-    if (showNotice) showToast("✅ تم حفظ إعداداتك على جهازك بنجاح");
+    if (showNotice) showToast("✅ تم حفظ إعداداتك بنجاح");
   } catch (_) {
     if (showNotice) showToast("⚠️ تعذر الحفظ في المتصفح");
   }
@@ -1608,26 +1999,28 @@ function scheduleAutoSave() {
   SAVE_TIMER = setTimeout(() => saveSettingsNow(false), 450);
 }
 
-$("btnSaveSettings").addEventListener("click", () => saveSettingsNow(true));
-
-$("btnResetSettings").addEventListener("click", () => {
-  try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
-  location.reload();
-});
-
-$("btnExportPreset").addEventListener("click", () => {
+function exportPresetJson() {
   const data = collectSettings();
-  // Strip private API keys before exporting shareable preset JSON
   delete data.inGeminiKey;
   delete data.inAzureKey;
   delete data.inGcloudKey;
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = "studio_settings_preset.json";
+  a.download = "quiz_studio_preset.json";
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1500);
-  showToast("📤 تم تنزيل ملف الإعدادات JSON (بدون المفاتيح السرية)");
+  showToast("📤 تم تصدير ملف الإعدادات JSON (بدون المفاتيح السرية)");
+}
+
+$("btnSaveSettings").addEventListener("click", () => saveSettingsNow(true));
+$("btnExportTabSave").addEventListener("click", () => saveSettingsNow(true));
+$("btnExportPreset").addEventListener("click", exportPresetJson);
+$("btnExportTabPreset").addEventListener("click", exportPresetJson);
+
+$("btnResetSettings").addEventListener("click", () => {
+  try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
+  location.reload();
 });
 
 $("inImportPreset").addEventListener("change", (e) => {
@@ -1636,8 +2029,7 @@ $("inImportPreset").addEventListener("change", (e) => {
   const r = new FileReader();
   r.onload = () => {
     try {
-      const parsed = JSON.parse(r.result);
-      applySettings(parsed);
+      applySettings(JSON.parse(r.result));
       saveSettingsNow(false);
       showToast("📥 تم استيراد وتطبيق الإعدادات بنجاح");
     } catch (_) {
@@ -1649,36 +2041,66 @@ $("inImportPreset").addEventListener("change", (e) => {
 });
 
 // =========================================================================
-// BOOT & AUTO-DETECTION
+// 10. KEYBOARD SHORTCUTS & BOOT
 // =========================================================================
 
-let BROWSER_CAPS = null;
+document.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+    e.preventDefault();
+    saveSettingsNow(true);
+    return;
+  }
+
+  const tag = (document.activeElement?.tagName || "").toLowerCase();
+  if (["input", "textarea", "select"].includes(tag) || document.activeElement?.isContentEditable) return;
+  if ($("fullscreenDialog").open || $("guideDialog").open) return;
+
+  if (e.code === "Space") {
+    e.preventDefault();
+    toggleAnimatedPreview();
+  } else if (e.key === "ArrowLeft") {
+    e.preventDefault();
+    selectQuestionIndex(CUR_IDX + 1);
+  } else if (e.key === "ArrowRight") {
+    e.preventDefault();
+    selectQuestionIndex(CUR_IDX - 1);
+  } else if (e.key.toLowerCase() === "f") {
+    e.preventDefault();
+    $("fullscreenDialog").showModal();
+    syncFullscreenCanvasIfOpen();
+  }
+});
 
 function updateEngineBadge() {
   const badge = $("engineBadge");
   if (STATE.engineMode === "server") {
-    badge.textContent = "🖥️ محرك السيرفر (FFmpeg + Edge TTS)";
+    badge.textContent = "سيرفر FFmpeg + Edge TTS";
   } else if (BROWSER_CAPS?.canWebCodecsMp4) {
-    badge.textContent = `⚡ MP4 حقيقي (H.264 + ${(BROWSER_CAPS.audioMuxCodec || "AAC").toUpperCase()})`;
+    badge.textContent = `MP4 حقيقي (H.264 + ${(BROWSER_CAPS.audioMuxCodec || "AAC").toUpperCase()})`;
   } else {
-    badge.textContent = "🌐 محرك المتصفح";
+    badge.textContent = "محرك المتصفح المباشر";
   }
 }
 
 async function boot() {
+  initStudioThemeToggle();
+  initDialogFallbacks();
+  initPopoverMenu();
+  initInspectorTabs();
+
   $("inQuestions").value = SAMPLES.model2;
-  $("easyQuestions").value = SAMPLES.model2;
 
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (saved) applySettings(JSON.parse(saved));
   } catch (_) {}
 
+  syncMaxFitControlsUI();
   refreshParsed();
-  syncToggleAllBtn();
-  syncEasyControlsFromMaster();
+  populateVisualEditor();
+  document.querySelector(".phase-pill.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
 
-  if (document.fonts && document.fonts.ready) {
+  if (document.fonts?.ready) {
     document.fonts.ready.then(() => scheduleCanvasRender());
   }
 
@@ -1690,10 +2112,10 @@ async function boot() {
       const resp = await fetch("/api/health", { method: "GET" });
       if (resp.ok) {
         const data = await resp.json();
-        if (data && data.ok && data.engine === "playwright-ffmpeg") {
+        if (data?.ok && data.engine === "playwright-ffmpeg") {
           STATE.engineMode = "server";
-          setChipActive("chipsEngineMode", "server");
-          $("serverUrlWrap").style.display = "block";
+          setGroupActive("chipsEngineMode", "server");
+          $("serverUrlWrap").hidden = false;
           updateEngineBadge();
         }
       }

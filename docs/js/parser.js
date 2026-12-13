@@ -55,7 +55,10 @@ function escapeRegex(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-const KW_PAT = new RegExp(ALL_KWS.map(escapeRegex).join("|"), "g");
+const KW_PAT = new RegExp(
+  `(?<![\\u0621-\\u064A\\u066E-\\u06D3])(?:${ALL_KWS.map(escapeRegex).join("|")})(?![\\u0621-\\u064A\\u066E-\\u06D3])`,
+  "g"
+);
 
 /**
  * Splits a text into lines, each line being an array of rich runs:
@@ -238,7 +241,7 @@ export function splitIntoStructuredCards(expText) {
 export function parseQuestionsText(rawText) {
   const lines = String(rawText || "").replace(/\r\n/g, "\n").split("\n");
   const qStartPat = /^\s*(?:س\s*)?([٠-٩0-9]+)\s*[-–\.\):]\s*(?:السؤال\s*[:：]?\s*)?(.*)$/;
-  const optPat = /^\s*([أبجد])\s*[\)\-\.،:]\s*(.+)$/;
+  const optPat = /^\s*([أبجده])\s*[\)\-\.،:]\s*(.+)$/;
   const ansPat = /^\s*(?:الإجابة|الاجابة|الإجابه|الاجابه)\s*(?:الصحيحة)?\s*[:：]\s*(.*)$/;
   const expPat = /^\s*(?:التعليل|التفسير|الشرح)\s*[:：]\s*(.*)$/;
   const topicPat = /^\s*(?:الموضوع|العنوان|الدرس)\s*[:：]\s*(.*)$/;
@@ -256,7 +259,7 @@ export function parseQuestionsText(rawText) {
     let corrIdx = 0;
     let corrLetter = item.options[0].letter;
     const ansRaw = item.answerRaw.trim();
-    const mLet = ansRaw.match(/^[\(\[]?\s*([أبجد])\s*[\)\]\-\.]?/);
+    const mLet = ansRaw.match(/^[\(\[]?\s*([أبجده])\s*[\)\]\-\.]?/);
     if (mLet) {
       corrLetter = mLet[1];
       const found = item.options.findIndex((o) => o.letter === corrLetter);
@@ -339,3 +342,35 @@ export function parseQuestionsText(rawText) {
   finalize(cur);
   return questions;
 }
+
+/**
+ * Serializes an array of question objects back into canonical Arabic MCQ text
+ * so Visual Card Editor edits stay 100% synced with Bulk Text Editor and Server API.
+ */
+export function serializeQuestionsToText(questions) {
+  const letters = ["أ", "ب", "ج", "د", "ه"];
+  return (questions || []).map((q, idx) => {
+    const num = Number.isFinite(q.num) && q.num > 0 ? q.num : idx + 1;
+    const lines = [`${num} - السؤال: ${(q.questionRaw || "").trim()}`];
+    if (q.topic && q.topic.trim()) {
+      lines.push(`الموضوع: ${q.topic.trim()}`);
+    }
+    const opts = (q.options || []).length ? q.options : [
+      { letter: "أ", raw: "الاختيار الأول" },
+      { letter: "ب", raw: "الاختيار الثاني" }
+    ];
+    opts.forEach((o, oi) => {
+      const letChar = o.letter || letters[oi] || "أ";
+      lines.push(`${letChar}) ${(o.raw || "").trim()}`);
+    });
+    const ci = Math.max(0, Math.min(opts.length - 1, q.correctIndex || 0));
+    const corrOpt = opts[ci];
+    const corrLet = corrOpt.letter || letters[ci] || "أ";
+    lines.push(`الإجابة: ${corrLet}) ${(corrOpt.raw || "").trim()}`);
+    if (q.expRaw && q.expRaw.trim()) {
+      lines.push(`التعليل: ${q.expRaw.trim()}`);
+    }
+    return lines.join("\n");
+  }).join("\n\n");
+}
+

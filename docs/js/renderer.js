@@ -1,7 +1,11 @@
-// High-DPI Canvas 2D Video Frame Renderer
-// Faithfully matches ultra_silent_engine.py: RTL Arabic + LTR Chemistry isolation,
-// keyword highlight pills, auto-fit scaling, lift & classic modes, 3-card layout,
-// timers, patterns, intro/outro splash, watermark, diagrams, and scene transitions.
+// High-DPI Canvas 2D Video Frame Renderer — Studio v2
+// Features:
+//  - Smart Max-Fit Binary-Search Typography Engine: ALWAYS renders text at the largest
+//    possible legible size for every screen & aspect ratio while guaranteeing zero
+//    vertical or horizontal overflow/clipping.
+//  - True RTL Arabic + strict LTR Chemistry/Math isolation (with safe LTR multi-line wrapping).
+//  - Keyword highlight pills, 8 broadcast-grade themes, Lift & Classic modes, 3-Card layout,
+//    timers, animated background patterns, intro/outro splash auto-fit, watermark, diagrams & transitions.
 
 import { tokenizeRichText } from "./parser.js";
 
@@ -15,16 +19,34 @@ export const SIZE_DIMS = {
 
 export const THEMES = {
   navy_gold: {
-    bg: "#0F172A", bg2: "#142038", accent: "#E6B84C", text: "#F8FAFC",
-    opt_bg: "#1E293B", opt_border: "#334155", correct_bg: "#2E7D4B",
+    bg: "#0F172A", bg2: "#162440", accent: "#E6B84C", text: "#F8FAFC",
+    opt_bg: "#1E293B", opt_border: "#334155", correct_bg: "#1E7A48",
     correct_border: "#5AD47A", exp_bg: "#111B2E", exp_border: "#334155",
     muted: "#94A3B8", badge_text: "#0F172A", is_light: false
   },
   emerald_lab: {
-    bg: "#061E1C", bg2: "#0B2E2B", accent: "#34D399", text: "#F0FDFA",
+    bg: "#051B19", bg2: "#0B2E2B", accent: "#34D399", text: "#F0FDFA",
     opt_bg: "#0E3532", opt_border: "#1D5E57", correct_bg: "#059669",
     correct_border: "#6EE7B7", exp_bg: "#082724", exp_border: "#1D5E57",
     muted: "#99F6E4", badge_text: "#04201C", is_light: false
+  },
+  cobalt_studio: {
+    bg: "#0A1428", bg2: "#102347", accent: "#38BDF8", text: "#F8FAFC",
+    opt_bg: "#132442", opt_border: "#25416E", correct_bg: "#0D8A5A",
+    correct_border: "#4ADE80", exp_bg: "#0E1C36", exp_border: "#25416E",
+    muted: "#93C5FD", badge_text: "#081426", is_light: false
+  },
+  chalkboard_pro: {
+    bg: "#13201B", bg2: "#1C2E27", accent: "#F4C452", text: "#F7FBF8",
+    opt_bg: "#1C3029", opt_border: "#2E4C41", correct_bg: "#237A4B",
+    correct_border: "#6EE7B7", exp_bg: "#162620", exp_border: "#2E4C41",
+    muted: "#A7C4B8", badge_text: "#112019", is_light: false
+  },
+  obsidian_gold: {
+    bg: "#0B0D11", bg2: "#151922", accent: "#F59E0B", text: "#F9FAFB",
+    opt_bg: "#191E28", opt_border: "#2E3646", correct_bg: "#166534",
+    correct_border: "#4ADE80", exp_bg: "#12161E", exp_border: "#2E3646",
+    muted: "#9CA3AF", badge_text: "#0B0D11", is_light: false
   },
   royal_purple: {
     bg: "#140E26", bg2: "#1F163A", accent: "#C084FC", text: "#FAF5FF",
@@ -32,14 +54,14 @@ export const THEMES = {
     correct_border: "#4ADE80", exp_bg: "#1A1233", exp_border: "#44337A",
     muted: "#C4B5FD", badge_text: "#140E26", is_light: false
   },
-  obsidian_gold: {
-    bg: "#0B0D11", bg2: "#141820", accent: "#F59E0B", text: "#F9FAFB",
-    opt_bg: "#191E28", opt_border: "#2E3646", correct_bg: "#166534",
-    correct_border: "#4ADE80", exp_bg: "#12161E", exp_border: "#2E3646",
-    muted: "#9CA3AF", badge_text: "#0B0D11", is_light: false
+  warm_editorial: {
+    bg: "#F7F4EE", bg2: "#FFFDF9", accent: "#0F766E", text: "#14191F",
+    opt_bg: "#FFFFFF", opt_border: "#DCD5C7", correct_bg: "#15803D",
+    correct_border: "#22C55E", exp_bg: "#FFFFFF", exp_border: "#DCD5C7",
+    muted: "#57606A", badge_text: "#FFFFFF", is_light: true
   },
   daylight_white: {
-    bg: "#F4F7FB", bg2: "#FFFFFF", accent: "#D97706", text: "#0F172A",
+    bg: "#F1F5F9", bg2: "#FFFFFF", accent: "#D97706", text: "#0F172A",
     opt_bg: "#FFFFFF", opt_border: "#CBD5E1", correct_bg: "#15803D",
     correct_border: "#22C55E", exp_bg: "#FFFFFF", exp_border: "#CBD5E1",
     muted: "#475569", badge_text: "#FFFFFF", is_light: true
@@ -94,6 +116,10 @@ function hexToRgba(hex, alpha) {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
+function clamp(v, lo, hi) {
+  return Math.max(lo, Math.min(hi, v));
+}
+
 function roundRectPath(ctx, x, y, w, h, r) {
   const rad = Math.max(0, Math.min(r, w / 2, h / 2));
   ctx.beginPath();
@@ -110,8 +136,44 @@ function fontStr(weight, sizePx, fontFamily) {
 }
 
 /**
+ * Splits a long LTR chemistry/math expression into strictly LTR-ordered sub-chunks
+ * that each fit within `maxWidth` so wrapping never reverses equation direction.
+ */
+function splitLongChemLtr(ctx, text, maxWidth, chemPadX) {
+  const tokens = text.split(/(\s+)/).filter(Boolean);
+  const chunks = [];
+  let cur = "";
+  let anyOverflow = false;
+
+  for (const tok of tokens) {
+    const candidate = cur ? cur + tok : tok.trimStart();
+    if (!candidate) continue;
+    const candW = ctx.measureText(candidate).width + chemPadX * 2;
+    if (candW <= maxWidth || !cur) {
+      cur = candidate;
+    } else {
+      const trimmed = cur.trimEnd();
+      if (trimmed) {
+        const w = ctx.measureText(trimmed).width + chemPadX * 2;
+        if (w > maxWidth) anyOverflow = true;
+        chunks.push({ text: trimmed, width: w });
+      }
+      cur = tok.trimStart();
+    }
+  }
+  const tail = cur.trimEnd();
+  if (tail) {
+    const w = ctx.measureText(tail).width + chemPadX * 2;
+    if (w > maxWidth) anyOverflow = true;
+    chunks.push({ text: tail, width: w });
+  }
+  return { chunks, anyOverflow };
+}
+
+/**
  * Breaks rich text into wrapped visual lines for RTL Canvas rendering.
- * Optional prefixRun (e.g. "التعليل: ") is prepended to the first paragraph.
+ * Returns { lines, overflowX } where overflowX is true if any unbreakable atom
+ * exceeds maxWidth (allowing binary search to guarantee zero horizontal clipping).
  */
 function layoutRichParagraphs(ctx, text, {
   maxWidth,
@@ -123,10 +185,10 @@ function layoutRichParagraphs(ctx, text, {
 }) {
   const paragraphs = tokenizeRichText(text, highlightKw);
   const lines = [];
-  const spaceW = (() => {
-    ctx.font = fontStr(fontWeight, fontSize, fontFamily);
-    return ctx.measureText(" ").width;
-  })();
+  let overflowX = false;
+
+  ctx.font = fontStr(fontWeight, fontSize, fontFamily);
+  const spaceW = ctx.measureText(" ").width;
 
   const kwPadX = Math.max(5, Math.round(fontSize * 0.24));
   const chemPadX = Math.max(2, Math.round(fontSize * 0.10));
@@ -137,10 +199,12 @@ function layoutRichParagraphs(ctx, text, {
 
     if (pIdx === 0 && prefixLabel) {
       ctx.font = fontStr(900, fontSize, fontFamily);
+      const pw = ctx.measureText(prefixLabel).width + spaceW * 0.65;
+      if (pw > maxWidth) overflowX = true;
       atoms.push({
         kind: "label",
         text: prefixLabel,
-        width: ctx.measureText(prefixLabel).width + spaceW * 0.6,
+        width: pw,
         weight: 900
       });
     }
@@ -149,20 +213,29 @@ function layoutRichParagraphs(ctx, text, {
       if (run.kind === "chem") {
         ctx.font = fontStr(800, fontSize, fontFamily);
         const rawW = ctx.measureText(run.text).width;
-        if (rawW + chemPadX * 2 > maxWidth && run.text.includes(" ")) {
-          const parts = run.text.split(/(\s+)/).filter(Boolean);
-          for (const part of parts) {
-            if (/^\s+$/.test(part)) {
-              atoms.push({ kind: "space", text: " ", width: spaceW });
-            } else {
+        if (rawW + chemPadX * 2 > maxWidth) {
+          if (/\s/.test(run.text)) {
+            const { chunks, anyOverflow } = splitLongChemLtr(ctx, run.text, maxWidth, chemPadX);
+            if (anyOverflow) overflowX = true;
+            chunks.forEach((ch, ci) => {
               atoms.push({
                 kind: "chem",
-                text: part,
-                width: ctx.measureText(part).width + chemPadX * 2,
+                text: ch.text,
+                width: ch.width,
                 padX: chemPadX,
-                weight: 800
+                weight: 800,
+                forceNewLine: ci > 0
               });
-            }
+            });
+          } else {
+            overflowX = true;
+            atoms.push({
+              kind: "chem",
+              text: run.text,
+              width: rawW + chemPadX * 2,
+              padX: chemPadX,
+              weight: 800
+            });
           }
         } else {
           atoms.push({
@@ -176,11 +249,13 @@ function layoutRichParagraphs(ctx, text, {
       } else if (run.kind === "kw") {
         ctx.font = fontStr(900, fontSize, fontFamily);
         const rawW = ctx.measureText(run.text).width;
+        const kwW = rawW + kwPadX * 2;
+        if (kwW > maxWidth) overflowX = true;
         atoms.push({
           kind: "kw",
           text: run.text,
           kwClass: run.kwClass,
-          width: rawW + kwPadX * 2,
+          width: kwW,
           padX: kwPadX,
           weight: 900
         });
@@ -192,10 +267,12 @@ function layoutRichParagraphs(ctx, text, {
           if (/^\s+$/.test(piece)) {
             atoms.push({ kind: "space", text: " ", width: spaceW });
           } else {
+            const w = ctx.measureText(piece).width;
+            if (w > maxWidth) overflowX = true;
             atoms.push({
               kind: "text",
               text: piece,
-              width: ctx.measureText(piece).width,
+              width: w,
               weight: fontWeight
             });
           }
@@ -219,7 +296,9 @@ function layoutRichParagraphs(ctx, text, {
 
     for (const atom of atoms) {
       if (atom.kind === "space" && curLine.length === 0) continue;
-      if (curW + atom.width > maxWidth && curLine.length > 0 && atom.kind !== "space") {
+      if (atom.forceNewLine && curLine.length > 0) {
+        flushLine();
+      } else if (curW + atom.width > maxWidth && curLine.length > 0 && atom.kind !== "space") {
         flushLine();
       }
       if (atom.kind === "space" && curLine.length === 0) continue;
@@ -229,7 +308,7 @@ function layoutRichParagraphs(ctx, text, {
     flushLine();
   }
 
-  return lines;
+  return { lines, overflowX };
 }
 
 /**
@@ -246,7 +325,8 @@ function drawRichLines(ctx, lines, {
   isLight,
   forceWhite = false,
   alignCenter = false,
-  centerX = 0
+  centerX = 0,
+  maxLineWidth = 0
 }) {
   const kwPalette = isLight ? KW_STYLES_LIGHT : KW_STYLES_DARK;
   ctx.textBaseline = "middle";
@@ -254,6 +334,18 @@ function drawRichLines(ctx, lines, {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const cy = yTop + i * lineHeightPx + lineHeightPx * 0.5;
+    const compress = (maxLineWidth > 0 && line.width > maxLineWidth)
+      ? (maxLineWidth / line.width)
+      : 1.0;
+
+    ctx.save();
+    if (compress < 1.0) {
+      const pivotX = alignCenter ? centerX : xRight;
+      ctx.translate(pivotX, cy);
+      ctx.scale(compress, 1);
+      ctx.translate(-pivotX, -cy);
+    }
+
     let cursorX = alignCenter ? centerX + line.width / 2 : xRight;
 
     for (const atom of line.atoms) {
@@ -301,16 +393,29 @@ function drawRichLines(ctx, lines, {
         cursorX -= atom.width;
       }
     }
+    ctx.restore();
   }
 }
 
 function drawBackground(ctx, width, height, colors, pattern, phase = 0) {
-  const grad = ctx.createLinearGradient(0, 0, width * 0.26, height);
+  const grad = ctx.createLinearGradient(0, 0, width * 0.30, height);
   grad.addColorStop(0, colors.bg2);
   grad.addColorStop(0.55, colors.bg);
   grad.addColorStop(1, colors.bg);
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, width, height);
+
+  // Subtle ambient studio depth glow at top-right (RTL visual anchor)
+  ctx.save();
+  const glow = ctx.createRadialGradient(
+    width * 0.85, height * 0.12, 10,
+    width * 0.85, height * 0.12, Math.max(width, height) * 0.62
+  );
+  glow.addColorStop(0, hexToRgba(colors.accent, colors.is_light ? 0.065 : 0.075));
+  glow.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, width, height);
+  ctx.restore();
 
   if (!pattern || pattern === "none") return;
 
@@ -318,7 +423,20 @@ function drawBackground(ctx, width, height, colors, pattern, phase = 0) {
   const driftY = (phase * 8.4) % 180;
 
   ctx.save();
-  if (pattern === "grid") {
+  if (pattern === "dots") {
+    ctx.fillStyle = colors.accent;
+    ctx.globalAlpha = colors.is_light ? 0.13 : 0.11;
+    const step = 48;
+    const ox = driftX % step;
+    const oy = driftY % step;
+    for (let y = oy - step; y < height + step; y += step) {
+      for (let x = ox - step; x < width + step; x += step) {
+        ctx.beginPath();
+        ctx.arc(x, y, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  } else if (pattern === "grid") {
     ctx.strokeStyle = colors.accent;
     ctx.globalAlpha = 0.085;
     ctx.lineWidth = 1;
@@ -357,7 +475,7 @@ function drawBackground(ctx, width, height, colors, pattern, phase = 0) {
       }
     }
   } else if (pattern === "molecules") {
-    ctx.globalAlpha = 0.15;
+    ctx.globalAlpha = 0.14;
     const step = 180;
     const ox = (driftX % step) - step;
     const oy = (driftY % step) - step;
@@ -398,24 +516,24 @@ function drawWatermark(ctx, width, height, cfg, colors, assets) {
 
   const pos = cfg.wmPos || "bottom-left";
   const opacity = cfg.wmOpacity !== undefined ? cfg.wmOpacity : 0.35;
-  const scale = width >= 1920 || height >= 1920 ? 1.3 : 1.0;
+  const scale = Math.min(width, height) / 720;
 
   ctx.save();
   ctx.globalAlpha = Math.max(0.05, Math.min(1, opacity));
 
   let imgW = 0, imgH = 0;
   if (logoImg) {
-    const maxH = 68 * scale;
-    const maxW = 160 * scale;
+    const maxH = 62 * scale;
+    const maxW = 150 * scale;
     const ratio = Math.min(maxW / logoImg.naturalWidth, maxH / logoImg.naturalHeight, 1);
     imgW = logoImg.naturalWidth * ratio;
     imgH = logoImg.naturalHeight * ratio;
   }
 
-  const txtSize = (pos === "center" ? 60 : 25) * scale;
+  const txtSize = (pos === "center" ? 60 : 24) * scale;
   ctx.font = fontStr(900, txtSize, cfg.fontFamily || "Cairo");
   const txtW = wmText ? ctx.measureText(wmText).width : 0;
-  const gap = logoImg && wmText ? 12 * scale : 0;
+  const gap = logoImg && wmText ? 10 * scale : 0;
   const totalW = imgW + gap + txtW;
   const totalH = Math.max(imgH, txtSize * 1.1);
 
@@ -435,14 +553,14 @@ function drawWatermark(ctx, width, height, cfg, colors, assets) {
       ctx.fillText(wmText, startX + txtW, 0);
     }
   } else {
-    let x = 42 * scale;
-    let y = height - 68 * scale - totalH;
+    let x = 36 * scale;
+    let y = height - 56 * scale - totalH;
     if (pos === "top-left") {
-      x = 42 * scale;
-      y = 84 * scale;
+      x = 36 * scale;
+      y = 74 * scale;
     } else if (pos === "bottom-right") {
-      x = width - 42 * scale - totalW;
-      y = height - 68 * scale - totalH;
+      x = width - 36 * scale - totalW;
+      y = height - 56 * scale - totalH;
     }
     let curX = x;
     if (logoImg) {
@@ -463,7 +581,7 @@ function drawWatermark(ctx, width, height, cfg, colors, assets) {
 export function drawSplashFrame(ctx, { width, height, cfg, assets, kind = "intro", phase = 0 }) {
   const colors = resolveColors(cfg);
   const isPortrait = height > width;
-  const scale = width >= 1920 || height >= 1920 ? 1.35 : 1.0;
+  const scale = Math.min(width, height) / 720;
   const fontFamily = cfg.fontFamily || "Cairo";
 
   // Radial background
@@ -495,19 +613,7 @@ export function drawSplashFrame(ctx, { width, height, cfg, assets, kind = "intro
     : (cfg.introSub || "أسئلة منتقاة بالإجابات والتعليل الكامل");
   const foot = [cfg.footRight, cfg.footCenter].filter((x) => x && x.trim()).join("  •  ");
 
-  const titleSize = Math.round((isPortrait ? 44 : 56) * scale);
-  const subSize = Math.round((isPortrait ? 24 : 30) * scale);
-  const pillSize = Math.round((isPortrait ? 20 : 24) * scale);
-  const maxW = width * 0.84;
-
-  const titleLines = layoutRichParagraphs(ctx, title, {
-    maxWidth: maxW, fontSize: titleSize, fontWeight: 900, fontFamily
-  });
-  const subLines = layoutRichParagraphs(ctx, sub, {
-    maxWidth: maxW * 0.94, fontSize: subSize, fontWeight: 700, fontFamily
-  });
-
-  // Compute total stack height for vertical centering
+  const maxW = width * 0.86;
   const gap = Math.round(22 * scale);
   let logoH = 0, logoW = 0;
   if (logoImg) {
@@ -515,24 +621,66 @@ export function drawSplashFrame(ctx, { width, height, cfg, assets, kind = "intro
     logoW = logoImg.naturalWidth * r;
     logoH = logoImg.naturalHeight * r;
   }
+  const pillSize = Math.round((isPortrait ? 22 : 26) * scale);
   const pillH = Math.round(pillSize * 1.9);
-  const titleLH = titleSize * 1.35;
-  const titleH = titleLines.length * titleLH;
   const barH = Math.round(6 * scale);
-  const subLH = subSize * 1.5;
-  const subH = subLines.length * subLH;
-  let qrBox = 0;
-  if (qrImg) qrBox = Math.round((isPortrait ? 180 : 200) * scale);
-
-  const totalH =
+  const qrBox = qrImg ? Math.round((isPortrait ? 190 : 200) * scale) : 0;
+  const footReserve = foot ? Math.round(68 * scale) : Math.round(36 * scale);
+  const fixedH =
     (logoH ? logoH + gap : 0) +
     (pill ? pillH + gap : 0) +
-    titleH + gap +
-    barH + gap +
-    subH +
+    barH + gap * 2 +
     (qrBox ? gap + qrBox : 0);
+  const maxTextStackH = Math.max(120 * scale, height - footReserve - Math.round(76 * scale) - fixedH);
 
-  let y = Math.max(40 * scale, (height - totalH) / 2 - 14 * scale);
+  // Auto-maximize title & subtitle size via binary search so splash fills screen cleanly
+  let lo = 20 * scale;
+  let hi = (isPortrait ? 78 : 88) * scale;
+  let bestTitleSz = Math.round((isPortrait ? 48 : 64) * scale);
+  let bestSubSz = Math.round(bestTitleSz * 0.54);
+  let bestTitleRes = null;
+  let bestSubRes = null;
+
+  for (let iter = 0; iter < 12; iter++) {
+    const mid = (lo + hi) / 2;
+    const tSz = Math.round(mid);
+    const sSz = Math.round(clamp(mid * 0.54, 18 * scale, 44 * scale));
+    const tRes = layoutRichParagraphs(ctx, title, {
+      maxWidth: maxW, fontSize: tSz, fontWeight: 900, fontFamily
+    });
+    const sRes = layoutRichParagraphs(ctx, sub, {
+      maxWidth: maxW * 0.94, fontSize: sSz, fontWeight: 700, fontFamily
+    });
+    const neededH = tRes.lines.length * (tSz * 1.32) + sRes.lines.length * (sSz * 1.46);
+    if (neededH <= maxTextStackH && !tRes.overflowX && !sRes.overflowX) {
+      bestTitleSz = tSz;
+      bestSubSz = sSz;
+      bestTitleRes = tRes;
+      bestSubRes = sRes;
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+
+  if (!bestTitleRes) {
+    bestTitleSz = Math.round(lo);
+    bestSubSz = Math.round(clamp(lo * 0.54, 16 * scale, 36 * scale));
+    bestTitleRes = layoutRichParagraphs(ctx, title, {
+      maxWidth: maxW, fontSize: bestTitleSz, fontWeight: 900, fontFamily
+    });
+    bestSubRes = layoutRichParagraphs(ctx, sub, {
+      maxWidth: maxW * 0.94, fontSize: bestSubSz, fontWeight: 700, fontFamily
+    });
+  }
+
+  const titleLH = bestTitleSz * 1.32;
+  const titleH = bestTitleRes.lines.length * titleLH;
+  const subLH = bestSubSz * 1.46;
+  const subH = bestSubRes.lines.length * subLH;
+  const totalH = fixedH + titleH + subH;
+
+  let y = Math.max(36 * scale, (height - footReserve - totalH) / 2 + 12 * scale);
 
   if (logoImg) {
     ctx.save();
@@ -565,17 +713,18 @@ export function drawSplashFrame(ctx, { width, height, cfg, assets, kind = "intro
     y += pillH + gap;
   }
 
-  drawRichLines(ctx, titleLines, {
+  drawRichLines(ctx, bestTitleRes.lines, {
     xRight: width / 2,
     yTop: y,
-    fontSize: titleSize,
+    fontSize: bestTitleSz,
     lineHeightPx: titleLH,
     fontFamily,
     textColor: colors.text,
     accentColor: colors.accent,
     isLight: colors.is_light,
     alignCenter: true,
-    centerX: width / 2
+    centerX: width / 2,
+    maxLineWidth: maxW
   });
   y += titleH + gap;
 
@@ -585,17 +734,18 @@ export function drawSplashFrame(ctx, { width, height, cfg, assets, kind = "intro
   ctx.fill();
   y += barH + gap;
 
-  drawRichLines(ctx, subLines, {
+  drawRichLines(ctx, bestSubRes.lines, {
     xRight: width / 2,
     yTop: y,
-    fontSize: subSize,
+    fontSize: bestSubSz,
     lineHeightPx: subLH,
     fontFamily,
     textColor: colors.muted,
     accentColor: colors.accent,
     isLight: colors.is_light,
     alignCenter: true,
-    centerX: width / 2
+    centerX: width / 2,
+    maxLineWidth: maxW * 0.94
   });
   y += subH;
 
@@ -614,12 +764,12 @@ export function drawSplashFrame(ctx, { width, height, cfg, assets, kind = "intro
   }
 
   if (foot) {
-    ctx.font = fontStr(700, Math.round(21 * scale), fontFamily);
+    ctx.font = fontStr(700, Math.round(22 * scale), fontFamily);
     ctx.direction = "rtl";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillStyle = colors.muted;
-    ctx.fillText(foot, width / 2, height - 38 * scale);
+    ctx.fillText(foot, width / 2, height - 34 * scale, width - 48 * scale);
   }
 }
 
@@ -635,22 +785,22 @@ export function drawQuizFrame(ctx, {
 }) {
   const colors = resolveColors(cfg);
   const isPortrait = height > width;
-  const is1080 = width >= 1920 || height >= 1920;
-  const scale = is1080 ? 1.35 : 1.0;
+  const scale = Math.min(width, height) / 720;
   const fontFamily = cfg.fontFamily || "Cairo";
 
   drawBackground(ctx, width, height, colors, cfg.pattern, state.phase || 0);
 
-  // Geometry metrics
-  const padX = Math.round((isPortrait ? 32 : 44) * scale);
-  const topbarPadTop = Math.round((isPortrait ? 28 : 18) * scale);
-  const topbarPadBot = Math.round((isPortrait ? 16 : 13) * scale);
-  const titleFontSz = Math.round((isPortrait ? 22 : 26) * scale);
-  const counterFontSz = Math.round((isPortrait ? 20 : 24) * scale);
-  const topbarH = topbarPadTop + Math.round(titleFontSz * 1.35) + topbarPadBot;
+  // Sleek, compact chrome so maximum pixel height goes to the educational content!
+  const padX = Math.round((isPortrait ? 26 : 38) * scale);
+  const topbarPadTop = Math.round((isPortrait ? 22 : 14) * scale);
+  const topbarPadBot = Math.round((isPortrait ? 12 : 10) * scale);
+  const titleFontSz = Math.round((isPortrait ? 21 : 23) * scale);
+  const counterFontSz = Math.round((isPortrait ? 20 : 22) * scale);
+  const topbarH = topbarPadTop + Math.round(titleFontSz * 1.3) + topbarPadBot;
 
-  const footerFontSz = Math.round((isPortrait ? 18 : 20) * scale);
-  const footerH = Math.round((isPortrait ? 52 : 46) * scale);
+  const hasFooterText = Boolean((cfg.footRight && cfg.footRight.trim()) || (cfg.footCenter && cfg.footCenter.trim()));
+  const footerFontSz = Math.round((isPortrait ? 17 : 18) * scale);
+  const footerH = hasFooterText ? Math.round((isPortrait ? 44 : 38) * scale) : Math.round(14 * scale);
 
   // --- TOPBAR ---
   const topTitle = (cfg.topTitle || "مراجعة ليلة الامتحان").trim();
@@ -671,69 +821,71 @@ export function drawQuizFrame(ctx, {
   ctx.font = fontStr(900, titleFontSz, fontFamily);
   ctx.textAlign = "right";
   ctx.fillStyle = colors.text;
-  const maxTitleW = width - padX * 2 - counterW - 24 * scale;
+  const maxTitleW = width - padX * 2 - counterW - 22 * scale;
   ctx.fillText(topTitle, width - padX, topMidY, Math.max(120, maxTitleW));
 
-  // Bottom border line
-  ctx.fillStyle = colors.accent;
-  ctx.fillRect(0, topbarH - 2.5 * scale, width, 2.5 * scale);
+  // Crisp bottom hairline
+  ctx.fillStyle = hexToRgba(colors.accent, 0.55);
+  ctx.fillRect(0, topbarH - 2 * scale, width, 2 * scale);
 
-  // Optional progress line
+  // Progress bar
   if (cfg.showProgressLine) {
     const pct = Math.max(0, Math.min(1, (qIndex + 1) / Math.max(1, totalQ)));
     const pw = width * pct;
     ctx.fillStyle = colors.correct_border;
-    ctx.fillRect(width - pw, topbarH - 4 * scale, pw, 4 * scale);
+    ctx.fillRect(width - pw, topbarH - 3.5 * scale, pw, 3.5 * scale);
   }
   ctx.restore();
 
   // --- FOOTER ---
   const footY = height - footerH;
-  ctx.save();
-  ctx.fillStyle = "rgba(148, 163, 184, 0.20)";
-  ctx.fillRect(0, footY, width, 1.5 * scale);
+  if (hasFooterText) {
+    ctx.save();
+    ctx.fillStyle = colors.is_light ? "rgba(15, 23, 42, 0.10)" : "rgba(148, 163, 184, 0.16)";
+    ctx.fillRect(0, footY, width, 1.5 * scale);
 
-  const footMidY = footY + footerH / 2;
-  ctx.font = fontStr(700, footerFontSz, fontFamily);
-  ctx.fillStyle = colors.muted;
-  ctx.textBaseline = "middle";
-  ctx.direction = "rtl";
+    const footMidY = footY + footerH / 2;
+    ctx.font = fontStr(700, footerFontSz, fontFamily);
+    ctx.fillStyle = colors.muted;
+    ctx.textBaseline = "middle";
+    ctx.direction = "rtl";
 
-  if (cfg.footRight && cfg.footRight.trim()) {
-    ctx.textAlign = "right";
-    ctx.fillText(cfg.footRight.trim(), width - padX, footMidY);
+    if (cfg.footRight && cfg.footRight.trim()) {
+      ctx.textAlign = "right";
+      ctx.fillText(cfg.footRight.trim(), width - padX, footMidY, width * 0.48);
+    }
+    if (cfg.footCenter && cfg.footCenter.trim()) {
+      ctx.textAlign = isPortrait ? "left" : "center";
+      ctx.fillText(cfg.footCenter.trim(), isPortrait ? padX : width / 2, footMidY, width * 0.44);
+    }
+    ctx.restore();
   }
-  if (cfg.footCenter && cfg.footCenter.trim()) {
-    ctx.textAlign = isPortrait ? "left" : "center";
-    ctx.fillText(cfg.footCenter.trim(), isPortrait ? padX : width / 2, footMidY);
-  }
-  ctx.restore();
 
   // --- CONTENT AREA ---
-  const contentTop = topbarH + Math.round((isPortrait ? 20 : 16) * scale);
-  const contentBot = footY - Math.round(12 * scale);
+  const contentTop = topbarH + Math.round((isPortrait ? 16 : 12) * scale);
+  const contentBot = footY - Math.round(10 * scale);
   const contentW = width - padX * 2;
   const contentRight = width - padX;
   let curY = contentTop;
 
   // Row 1: Q badge + Topic tag + Countdown Timer
-  const badgeFontSz = Math.round(25 * scale);
-  const badgeH = Math.round(42 * scale);
-  const row1H = Math.max(badgeH, Math.round(52 * scale));
+  const badgeFontSz = Math.round(23 * scale);
+  const badgeH = Math.round(38 * scale);
+  const row1H = Math.max(badgeH, Math.round(46 * scale));
 
   // Q Badge (Right side)
   ctx.save();
   ctx.font = fontStr(900, badgeFontSz, fontFamily);
   const badgeTxt = `س ${q.num}`;
-  const badgeW = Math.max(82 * scale, ctx.measureText(badgeTxt).width + 40 * scale);
+  const badgeW = Math.max(76 * scale, ctx.measureText(badgeTxt).width + 34 * scale);
   const badgeX = contentRight - badgeW;
   const badgeY = curY + (row1H - badgeH) / 2;
 
-  ctx.shadowColor = "rgba(0,0,0,0.22)";
-  ctx.shadowBlur = 12;
-  ctx.shadowOffsetY = 4;
+  ctx.shadowColor = "rgba(0,0,0,0.20)";
+  ctx.shadowBlur = 10;
+  ctx.shadowOffsetY = 3;
   ctx.fillStyle = colors.accent;
-  roundRectPath(ctx, badgeX, badgeY, badgeW, badgeH, 13 * scale);
+  roundRectPath(ctx, badgeX, badgeY, badgeW, badgeH, 11 * scale);
   ctx.fill();
   ctx.restore();
 
@@ -745,19 +897,20 @@ export function drawQuizFrame(ctx, {
   ctx.textBaseline = "middle";
   ctx.fillText(badgeTxt, badgeX + badgeW / 2, badgeY + badgeH / 2 + 1);
 
-  // Optional Topic tag to the left of badge
+  // Optional Topic tag
   if (q.topic) {
-    const tFont = Math.round(19 * scale);
+    const tFont = Math.round(18 * scale);
     ctx.font = fontStr(800, tFont, fontFamily);
-    const tw = ctx.measureText(q.topic).width + 28 * scale;
-    const th = Math.round(34 * scale);
-    const tx = badgeX - 14 * scale - tw;
+    const maxTopicW = contentW - badgeW - (state.timerNum > 0 ? 150 * scale : 24 * scale);
+    const tw = Math.min(Math.max(80 * scale, maxTopicW), ctx.measureText(q.topic).width + 26 * scale);
+    const th = Math.round(32 * scale);
+    const tx = badgeX - 12 * scale - tw;
     const ty = curY + (row1H - th) / 2;
-    ctx.fillStyle = "rgba(148, 163, 184, 0.14)";
-    roundRectPath(ctx, tx, ty, tw, th, 10 * scale);
+    ctx.fillStyle = hexToRgba(colors.accent, 0.14);
+    roundRectPath(ctx, tx, ty, tw, th, 9 * scale);
     ctx.fill();
     ctx.fillStyle = colors.accent;
-    ctx.fillText(q.topic, tx + tw / 2, ty + th / 2 + 1);
+    ctx.fillText(q.topic, tx + tw / 2, ty + th / 2 + 1, tw - 16 * scale);
   }
 
   // Countdown Timer (Left side)
@@ -765,8 +918,8 @@ export function drawQuizFrame(ctx, {
     const tStyle = cfg.timerStyle || "ring";
     const frac = Math.max(0, Math.min(1, state.timerFrac !== undefined ? state.timerFrac : 1));
     if (tStyle === "pill") {
-      const pw = Math.round(92 * scale);
-      const ph = Math.round(40 * scale);
+      const pw = Math.round(88 * scale);
+      const ph = Math.round(38 * scale);
       const px = padX;
       const py = curY + (row1H - ph) / 2;
       ctx.fillStyle = colors.opt_bg;
@@ -775,13 +928,13 @@ export function drawQuizFrame(ctx, {
       roundRectPath(ctx, px, py, pw, ph, 99);
       ctx.fill();
       ctx.stroke();
-      ctx.font = fontStr(900, Math.round(22 * scale), fontFamily);
+      ctx.font = fontStr(900, Math.round(21 * scale), fontFamily);
       ctx.fillStyle = colors.accent;
       ctx.textAlign = "center";
       ctx.fillText(`⏳ ${state.timerNum}`, px + pw / 2, py + ph / 2 + 1);
     } else if (tStyle === "bar") {
-      const bw = Math.round(210 * scale);
-      const bh = Math.round(15 * scale);
+      const bw = Math.round(200 * scale);
+      const bh = Math.round(14 * scale);
       const bx = padX;
       const by = curY + (row1H - bh) / 2;
       ctx.fillStyle = "rgba(148,163,184,0.22)";
@@ -795,11 +948,10 @@ export function drawQuizFrame(ctx, {
       roundRectPath(ctx, bx, by, fillW, bh, 99);
       ctx.fill();
     } else {
-      // Ring timer
-      const r = Math.round(23 * scale);
-      const cx = padX + r + 4 * scale;
+      const r = Math.round(21 * scale);
+      const cx = padX + r + 3 * scale;
       const cy = curY + row1H / 2;
-      ctx.lineWidth = 5 * scale;
+      ctx.lineWidth = 4.5 * scale;
       ctx.strokeStyle = "rgba(148,163,184,0.25)";
       ctx.beginPath();
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
@@ -811,7 +963,7 @@ export function drawQuizFrame(ctx, {
       ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac);
       ctx.stroke();
 
-      ctx.font = fontStr(900, Math.round(21 * scale), fontFamily);
+      ctx.font = fontStr(900, Math.round(20 * scale), fontFamily);
       ctx.fillStyle = colors.accent;
       ctx.textAlign = "center";
       ctx.fillText(String(state.timerNum), cx, cy + 1);
@@ -819,65 +971,82 @@ export function drawQuizFrame(ctx, {
   }
   ctx.restore();
 
-  curY += row1H + Math.round(10 * scale);
+  curY += row1H + Math.round(8 * scale);
 
-  // --- AUTO-FIT MEASUREMENT + LAYOUT ---
+  // =========================================================================
+  // SMART MAX-FIT BINARY-SEARCH TYPOGRAPHY & LAYOUT ENGINE
+  // Always maximizes text size safely inside the available screen bounds!
+  // =========================================================================
   const diagramImg = assets?.diagramMap?.get(q.num) || null;
-  const lineHeightFactor = cfg.lineHeight || 1.52;
-  const baseQSize = Math.round((cfg.qSize || 36) * scale * (q.questionRaw.length > 125 ? 0.84 : 1.0));
-  const baseOptSize = Math.round((cfg.optSize || 27) * scale);
-  const baseExpSize = Math.round((cfg.expSize || 24) * scale);
   const hlKw = !!cfg.highlightKw;
   const liftMode = !!state.liftedStage;
-  const showExp = !!state.showExp && !!q.expRaw;
+  const hasExpText = Boolean(q.expRaw && q.expRaw.trim());
+  // Reserve explanation layout throughout lift_anim so text never jumps mid-animation
+  const layoutIncludesExp = liftMode ? hasExpText : (!!state.showExp && hasExpText);
+  const drawExpNow = !!state.showExp && hasExpText;
   const expLayout = cfg.expLayout || "box";
 
-  // Diagram geometry
+  const autoMaxText = cfg.autoMaxText !== false;
+  const textScale = clamp(Number(cfg.textScale ?? 1.0), 0.72, 1.0);
+  const availAfterHeader = Math.max(120 * scale, contentBot - curY);
+
+  // Diagram geometry (adaptive to portrait vs landscape)
   let diagBoxW = 0, diagBoxH = 0;
   if (diagramImg) {
-    const maxDW = Math.round((isPortrait ? Math.min(contentW * 0.72, 420) : 270) * scale);
-    const maxDH = Math.round((isPortrait ? 210 : 185) * scale);
+    const maxDW = Math.round((isPortrait ? Math.min(contentW * 0.74, 420) : Math.min(contentW * 0.28, 300)) * scale);
+    const maxDH = Math.round((isPortrait ? 200 : 185) * scale);
     const dr = Math.min(maxDW / diagramImg.naturalWidth, maxDH / diagramImg.naturalHeight, 1);
-    diagBoxW = Math.round(diagramImg.naturalWidth * dr + 16 * scale);
-    diagBoxH = Math.round(diagramImg.naturalHeight * dr + 16 * scale);
+    diagBoxW = Math.round(diagramImg.naturalWidth * dr + 14 * scale);
+    diagBoxH = Math.round(diagramImg.naturalHeight * dr + 14 * scale);
   }
 
-  const qMaxW = (!isPortrait && diagramImg) ? (contentW - diagBoxW - 22 * scale) : contentW;
-  const availAfterHeader = contentBot - curY;
+  const qMaxW = (!isPortrait && diagramImg) ? (contentW - diagBoxW - 20 * scale) : contentW;
 
-  // Helper to measure full layout for given font sizes
-  const computeLayout = (qFs, optFs, expFs) => {
-    const qLH = qFs * (q.questionRaw.length > 125 ? Math.min(lineHeightFactor, 1.42) : lineHeightFactor);
-    const qLines = layoutRichParagraphs(ctx, q.questionRaw, {
-      maxWidth: qMaxW, fontSize: qFs, fontWeight: 800, fontFamily
+  const computeLayout = (qFs, optFs, expFs, tightFactor = 1.0) => {
+    let fitsHorizontal = true;
+
+    const qLhFactor = clamp(1.36 + (tightFactor - 0.85) * 0.45, 1.24, 1.46);
+    const qLH = qFs * qLhFactor;
+    const qRes = layoutRichParagraphs(ctx, q.questionRaw, {
+      maxWidth: qMaxW,
+      fontSize: qFs,
+      fontWeight: 800,
+      fontFamily
     });
-    let qBlockH = qLines.length * qLH;
+    if (qRes.overflowX) fitsHorizontal = false;
+
+    let qBlockH = qRes.lines.length * qLH;
     if (diagramImg) {
-      if (isPortrait) qBlockH += 12 * scale + diagBoxH;
+      if (isPortrait) qBlockH += 10 * scale + diagBoxH;
       else qBlockH = Math.max(qBlockH, diagBoxH);
     }
 
-    const optGap = Math.round((isPortrait ? 13 : 10) * scale);
-    const optPadX = Math.round((isPortrait ? 18 : 22) * scale);
-    const optPadY = Math.round((isPortrait ? 12 : 9) * scale);
-    const letterColW = Math.round(optFs * 1.45);
-    const checkColW = liftMode ? Math.round(44 * scale) : 0;
+    // Dynamic spacing proportional to font size & tightness
+    const optGap = Math.round(clamp(optFs * 0.30 * tightFactor, 6 * scale, 16 * scale));
+    const optPadX = Math.round(clamp((isPortrait ? 16 : 20) * scale, 12 * scale, 24 * scale));
+    const optPadY = Math.round(clamp(optFs * 0.28 * tightFactor, 6 * scale, 18 * scale));
 
-    const optsToMeasure = liftMode ? [q.options[q.correctIndex]] : q.options;
-    const effOptFs = liftMode ? Math.round(optFs * 1.12) : optFs;
-    const optLH = effOptFs * 1.36;
-    const optTextMaxW = contentW - optPadX * 2 - letterColW - checkColW - 18 * scale;
+    const effOptFs = liftMode ? Math.round(optFs * 1.08) : optFs;
+    const letterPillW = Math.round(Math.max(effOptFs * 1.42, 34 * scale));
+    const letterPillH = Math.round(Math.max(effOptFs * 1.30, 32 * scale));
+    const checkColW = liftMode ? Math.round(Math.max(38 * scale, effOptFs * 1.15)) : 0;
+
+    const optsToMeasure = liftMode ? [q.options[q.correctIndex] || q.options[0]] : q.options;
+    const optLhFactor = clamp(1.28 + (tightFactor - 0.85) * 0.35, 1.18, 1.36);
+    const optLH = effOptFs * optLhFactor;
+    const optTextMaxW = Math.max(100, contentW - optPadX * 2 - letterPillW - checkColW - 18 * scale);
 
     const optLayouts = optsToMeasure.map((opt) => {
-      const oLines = layoutRichParagraphs(ctx, opt.raw, {
-        maxWidth: Math.max(120, optTextMaxW),
+      const oRes = layoutRichParagraphs(ctx, opt.raw, {
+        maxWidth: optTextMaxW,
         fontSize: effOptFs,
         fontWeight: liftMode ? 900 : 700,
         fontFamily
       });
-      const minH = Math.round((liftMode ? 72 : (isPortrait ? 66 : 54)) * scale);
-      const h = Math.max(minH, oLines.length * optLH + optPadY * 2);
-      return { opt, lines: oLines, h, optLH, effOptFs };
+      if (oRes.overflowX) fitsHorizontal = false;
+      const minH = Math.max(letterPillH + optPadY * 1.4, Math.round((liftMode ? 58 : 46) * scale * tightFactor));
+      const h = Math.max(minH, oRes.lines.length * optLH + optPadY * 2);
+      return { opt, lines: oRes.lines, h, optLH, effOptFs, optTextMaxW };
     });
 
     const optsTotalH = optLayouts.reduce((s, o) => s + o.h, 0) + Math.max(0, optLayouts.length - 1) * optGap;
@@ -887,32 +1056,35 @@ export function drawQuizFrame(ctx, {
     let expBoxLines = null;
     let expLH = 0;
     let expCardLayouts = null;
-    let cardGap = Math.round(10 * scale);
-    const expPadX = Math.round((liftMode ? 24 : 20) * scale);
-    const expPadY = Math.round((liftMode ? 16 : 12) * scale);
+    const cardGap = Math.round(clamp(10 * scale * tightFactor, 6 * scale, 14 * scale));
+    const expPadX = Math.round(clamp((liftMode ? 24 : 18) * scale, 14 * scale, 28 * scale));
+    const expPadY = Math.round(clamp((liftMode ? 16 : 11) * scale * tightFactor, 8 * scale, 22 * scale));
+    const expTextMaxW = Math.max(100, contentW - expPadX * 2 - (liftMode ? 8 * scale : 4 * scale));
 
-    if (showExp) {
+    if (layoutIncludesExp) {
       if (expLayout === "cards" && q.cards && q.cards.length > 0) {
         const verticalCards = liftMode || isPortrait;
-        const cPadX = Math.round((verticalCards ? 18 : 14) * scale);
-        const cPadY = Math.round((verticalCards ? 12 : 10) * scale);
-        const headFs = Math.round(expFs * (verticalCards ? 0.88 : 0.78));
-        const bodyFs = Math.round(expFs * (verticalCards ? 0.96 : 0.86));
-        const bodyLH = bodyFs * 1.48;
+        const cPadX = Math.round(clamp((verticalCards ? 18 : 13) * scale, 10 * scale, 22 * scale));
+        const cPadY = Math.round(clamp((verticalCards ? 11 : 9) * scale * tightFactor, 6 * scale, 16 * scale));
+        const headFs = Math.round(expFs * (verticalCards ? 0.84 : 0.78));
+        const bodyFs = Math.round(expFs * (verticalCards ? 0.96 : 0.88));
+        const bodyLH = bodyFs * clamp(1.38 + (tightFactor - 0.85) * 0.35, 1.24, 1.46);
         const cardW = verticalCards
           ? contentW
           : (contentW - cardGap * (q.cards.length - 1)) / q.cards.length;
+        const cardTextW = Math.max(80, cardW - cPadX * 2 - 8 * scale);
 
         expCardLayouts = q.cards.map((c) => {
-          const cLines = layoutRichParagraphs(ctx, c.raw, {
-            maxWidth: Math.max(100, cardW - cPadX * 2 - 8 * scale),
+          const cRes = layoutRichParagraphs(ctx, c.raw, {
+            maxWidth: cardTextW,
             fontSize: bodyFs,
             fontWeight: 700,
             fontFamily,
             highlightKw: hlKw
           });
-          const h = cPadY * 2 + headFs * 1.35 + 6 * scale + cLines.length * bodyLH;
-          return { card: c, lines: cLines, h, headFs, bodyFs, bodyLH, cardW, cPadX, cPadY };
+          if (cRes.overflowX) fitsHorizontal = false;
+          const h = cPadY * 2 + headFs * 1.3 + 4 * scale + cRes.lines.length * bodyLH;
+          return { card: c, lines: cRes.lines, h, headFs, bodyFs, bodyLH, cardW, cPadX, cPadY, cardTextW };
         });
 
         if (verticalCards) {
@@ -923,55 +1095,199 @@ export function drawQuizFrame(ctx, {
           expH = maxCardH;
         }
       } else {
-        const effExpFs = liftMode ? Math.round(expFs * 1.06) : expFs;
-        expLH = effExpFs * (liftMode ? 1.62 : 1.54);
-        expBoxLines = layoutRichParagraphs(ctx, q.expRaw, {
-          maxWidth: Math.max(120, contentW - expPadX * 2 - 6 * scale),
-          fontSize: effExpFs,
+        const expLhFactor = clamp(1.42 + (tightFactor - 0.85) * 0.40, 1.28, 1.54);
+        expLH = expFs * expLhFactor;
+        const eRes = layoutRichParagraphs(ctx, q.expRaw, {
+          maxWidth: expTextMaxW,
+          fontSize: expFs,
           fontWeight: 700,
           fontFamily,
           highlightKw: hlKw,
           prefixLabel: "التعليل:"
         });
+        if (eRes.overflowX) fitsHorizontal = false;
+        expBoxLines = eRes.lines;
         expH = expBoxLines.length * expLH + expPadY * 2;
       }
     }
 
-    const qGap = Math.round(14 * scale);
-    const expGap = showExp ? Math.round(12 * scale) : 0;
+    const qGap = Math.round(clamp(qFs * 0.34 * tightFactor, 8 * scale, 22 * scale));
+    const expGap = layoutIncludesExp ? Math.round(clamp(12 * scale * tightFactor, 7 * scale, 18 * scale)) : 0;
     const totalNeeded = qBlockH + qGap + optsTotalH + expGap + expH;
 
     return {
-      qFs, optFs, expFs, qLH, qLines, qBlockH, qGap,
-      optGap, optPadX, optPadY, letterColW, checkColW, optLayouts, optsTotalH,
-      expGap, expH, expBoxLines, expLH, expPadX, expPadY, expCardLayouts, cardGap,
-      totalNeeded
+      qFs, optFs, expFs, qLH, qLines: qRes.lines, qBlockH, qGap,
+      optGap, optPadX, optPadY, letterPillW, letterPillH, checkColW, optLayouts, optsTotalH,
+      expGap, expH, expBoxLines, expLH, expPadX, expPadY, expTextMaxW, expCardLayouts, cardGap,
+      totalNeeded, fitsHorizontal
     };
   };
 
-  // Auto-fit loop: first shrink explanation, then question & options if still overflowing
-  let qFs = baseQSize;
-  let optFs = baseOptSize;
-  let expFs = baseExpSize;
-  let L = computeLayout(qFs, optFs, expFs);
+  let qFs, optFs, expFs, L;
 
-  if (L.totalNeeded > availAfterHeader && showExp) {
-    for (let step = 1; step <= 14; step++) {
-      const ratio = Math.max(0.54, 1.0 - step * 0.045);
-      expFs = Math.max(Math.round(14 * scale), Math.round(baseExpSize * ratio));
-      L = computeLayout(qFs, optFs, expFs);
-      if (L.totalNeeded <= availAfterHeader) break;
+  if (autoMaxText) {
+    // Target vertical fill: 98.5% of safe available height at textScale=1.0
+    const safeBudget = Math.max(100 * scale, availAfterHeader - Math.round(6 * scale));
+    const targetH = safeBudget * (0.76 + 0.24 * textScale);
+
+    // Generous broadcast-grade font ceilings (bigger on portrait Reels too!)
+    const maxQ = Math.round((isPortrait ? 82 : (layoutIncludesExp ? 68 : 76)) * scale * textScale);
+    const maxOpt = Math.round((isPortrait ? 58 : 54) * scale * textScale);
+    const maxExp = Math.round((isPortrait ? 66 : 60) * scale * textScale);
+    const minFloor = Math.round(13 * scale);
+
+    // Phase-proportional weights
+    const wQ = 38 * scale;
+    const wOpt = (liftMode ? 34 : 31) * scale;
+    const wExp = (liftMode ? 34 : 28) * scale;
+
+    // Pass 1: Synchronized binary search for largest master multiplier k
+    let lo = 0.28;
+    let hi = 3.2;
+    let bestQ = Math.round(clamp(wQ * lo, minFloor, maxQ));
+    let bestOpt = Math.round(clamp(wOpt * lo, minFloor, maxOpt));
+    let bestExp = Math.round(clamp(wExp * lo, minFloor, maxExp));
+    let bestL = null;
+
+    for (let iter = 0; iter < 15; iter++) {
+      const mid = (lo + hi) / 2;
+      const tQ = Math.round(clamp(wQ * mid, minFloor, maxQ));
+      const tOpt = Math.round(clamp(wOpt * mid, minFloor, maxOpt));
+      const tExp = Math.round(clamp(wExp * mid, minFloor, maxExp));
+      const test = computeLayout(tQ, tOpt, tExp, 1.0);
+      if (test.totalNeeded <= targetH && test.fitsHorizontal) {
+        bestQ = tQ;
+        bestOpt = tOpt;
+        bestExp = tExp;
+        bestL = test;
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+
+    if (!bestL) {
+      bestL = computeLayout(bestQ, bestOpt, bestExp, 1.0);
+    }
+
+    // Pass 2: Independent Explanation Boost (maximizes explanation text into freed space!)
+    if (layoutIncludesExp && bestExp < maxExp && (targetH - bestL.totalNeeded) > 10 * scale) {
+      let eLo = bestExp;
+      let eHi = maxExp;
+      for (let iter = 0; iter < 10; iter++) {
+        const mid = Math.round((eLo + eHi) / 2);
+        if (mid === eLo) break;
+        const test = computeLayout(bestQ, bestOpt, mid, 1.0);
+        if (test.totalNeeded <= targetH && test.fitsHorizontal) {
+          bestExp = mid;
+          bestL = test;
+          eLo = mid;
+        } else {
+          eHi = mid;
+        }
+      }
+      const tryHi = computeLayout(bestQ, bestOpt, eHi, 1.0);
+      if (tryHi.totalNeeded <= targetH && tryHi.fitsHorizontal) {
+        bestExp = eHi;
+        bestL = tryHi;
+      }
+    }
+
+    // Pass 3: Independent Question Boost (if options/explanation hit cap or stayed compact)
+    const qUpperCap = layoutIncludesExp
+      ? Math.min(maxQ, Math.round(bestExp * 1.45))
+      : Math.min(maxQ, Math.round(bestOpt * 1.50));
+    if (bestQ < qUpperCap && (targetH - bestL.totalNeeded) > 12 * scale) {
+      let qLo = bestQ;
+      let qHi = qUpperCap;
+      for (let iter = 0; iter < 9; iter++) {
+        const mid = Math.round((qLo + qHi) / 2);
+        if (mid === qLo) break;
+        const test = computeLayout(mid, bestOpt, bestExp, 1.0);
+        if (test.totalNeeded <= targetH && test.fitsHorizontal) {
+          bestQ = mid;
+          bestL = test;
+          qLo = mid;
+        } else {
+          qHi = mid;
+        }
+      }
+    }
+
+    // Pass 4: Independent Option / Lifted Answer Boost if spare room remains
+    const optUpperCap = Math.min(maxOpt, Math.round(bestQ * (liftMode ? 1.02 : 0.92)));
+    if (bestOpt < optUpperCap && (targetH - bestL.totalNeeded) > 12 * scale) {
+      let oLo = bestOpt;
+      let oHi = optUpperCap;
+      for (let iter = 0; iter < 9; iter++) {
+        const mid = Math.round((oLo + oHi) / 2);
+        if (mid === oLo) break;
+        const test = computeLayout(bestQ, mid, bestExp, 1.0);
+        if (test.totalNeeded <= targetH && test.fitsHorizontal) {
+          bestOpt = mid;
+          bestL = test;
+          oLo = mid;
+        } else {
+          oHi = mid;
+        }
+      }
+    }
+
+    qFs = bestQ;
+    optFs = bestOpt;
+    expFs = bestExp;
+    L = bestL;
+  } else {
+    // Manual sizes mode with automatic overflow protection
+    const baseQSize = Math.round((cfg.qSize || 42) * scale);
+    const baseOptSize = Math.round((cfg.optSize || 32) * scale);
+    const baseExpSize = Math.round((cfg.expSize || 28) * scale);
+    qFs = baseQSize;
+    optFs = baseOptSize;
+    expFs = baseExpSize;
+    L = computeLayout(qFs, optFs, expFs, 1.0);
+
+    if ((L.totalNeeded > availAfterHeader || !L.fitsHorizontal) && layoutIncludesExp) {
+      for (let step = 1; step <= 14; step++) {
+        const ratio = Math.max(0.50, 1.0 - step * 0.045);
+        expFs = Math.max(Math.round(13 * scale), Math.round(baseExpSize * ratio));
+        L = computeLayout(qFs, optFs, expFs, 1.0);
+        if (L.totalNeeded <= availAfterHeader && L.fitsHorizontal) break;
+      }
+    }
+    if (L.totalNeeded > availAfterHeader || !L.fitsHorizontal) {
+      for (let step = 1; step <= 10; step++) {
+        const ratio = Math.max(0.55, 1.0 - step * 0.05);
+        qFs = Math.max(Math.round(15 * scale), Math.round(baseQSize * ratio));
+        optFs = Math.max(Math.round(14 * scale), Math.round(baseOptSize * Math.max(0.65, ratio)));
+        L = computeLayout(qFs, optFs, expFs, 1.0);
+        if (L.totalNeeded <= availAfterHeader && L.fitsHorizontal) break;
+      }
     }
   }
-  if (L.totalNeeded > availAfterHeader) {
-    for (let step = 1; step <= 8; step++) {
-      const ratio = Math.max(0.66, 1.0 - step * 0.05);
-      qFs = Math.max(Math.round(18 * scale), Math.round(baseQSize * ratio));
-      optFs = Math.max(Math.round(16 * scale), Math.round(baseOptSize * Math.max(0.75, ratio)));
-      L = computeLayout(qFs, optFs, expFs);
-      if (L.totalNeeded <= availAfterHeader) break;
-    }
+
+  // Emergency Zero-Overflow Final Guard (for extreme 500+ word questions/explanations)
+  let guardStep = 0;
+  while ((L.totalNeeded > availAfterHeader || !L.fitsHorizontal) && guardStep < 14) {
+    guardStep++;
+    const shrink = Math.pow(0.92, guardStep);
+    const tight = Math.max(0.76, 1.0 - guardStep * 0.025);
+    qFs = Math.max(Math.round(11 * scale), Math.round(qFs * 0.93));
+    optFs = Math.max(Math.round(10 * scale), Math.round(optFs * 0.93));
+    expFs = Math.max(Math.round(10 * scale), Math.round(expFs * 0.92));
+    L = computeLayout(qFs, optFs, expFs, tight * Math.min(1, shrink + 0.15));
   }
+
+  // Graceful vertical balance when very short content hits its maximum caps
+  const spareH = Math.max(0, availAfterHeader - L.totalNeeded);
+  const topOffset = (!layoutIncludesExp && spareH > 20 * scale)
+    ? Math.min(spareH * 0.24, 42 * scale)
+    : 0;
+  const extraOptGap = (!layoutIncludesExp && !liftMode && L.optLayouts.length > 1 && spareH > 28 * scale)
+    ? Math.min((spareH * 0.35) / (L.optLayouts.length - 1), 16 * scale)
+    : 0;
+
+  curY += Math.round(topOffset);
 
   // --- DRAW QUESTION + DIAGRAM ---
   drawRichLines(ctx, L.qLines, {
@@ -982,7 +1298,8 @@ export function drawQuizFrame(ctx, {
     fontFamily,
     textColor: colors.text,
     accentColor: colors.accent,
-    isLight: colors.is_light
+    isLight: colors.is_light,
+    maxLineWidth: qMaxW
   });
 
   if (diagramImg) {
@@ -995,7 +1312,7 @@ export function drawQuizFrame(ctx, {
     roundRectPath(ctx, dx, dy, diagBoxW, diagBoxH, 14 * scale);
     ctx.fill();
     ctx.stroke();
-    const padD = Math.round(8 * scale);
+    const padD = Math.round(7 * scale);
     ctx.drawImage(diagramImg, dx + padD, dy + padD, diagBoxW - padD * 2, diagBoxH - padD * 2);
     ctx.restore();
   }
@@ -1011,6 +1328,8 @@ export function drawQuizFrame(ctx, {
   const revealAnswer = !!state.revealAnswer;
 
   let optY = curY;
+  const effOptGap = L.optGap + extraOptGap;
+
   for (let i = 0; i < L.optLayouts.length; i++) {
     const oL = L.optLayouts[i];
     const isCorrect = liftMode || i === q.correctIndex;
@@ -1023,14 +1342,14 @@ export function drawQuizFrame(ctx, {
       let sc = 1.0;
 
       if (liftMode) {
-        const startOffset = q.correctIndex * (66 * scale) * (1.0 - liftP);
+        const startOffset = q.correctIndex * (60 * scale) * (1.0 - liftP);
         ty = startOffset;
-        sc = 1.0 + 0.03 * Math.sin(liftP * Math.PI);
+        sc = 1.0 + 0.028 * Math.sin(liftP * Math.PI);
       } else {
-        if (revealAnswer && !isCorrect) alpha = 0.45;
+        if (revealAnswer && !isCorrect) alpha = 0.42;
         if (i === optAnimIdx) {
           alpha *= optAnimP;
-          ty = (1.0 - optAnimP) * 20 * scale;
+          ty = (1.0 - optAnimP) * 18 * scale;
         } else if (revealAnswer && isCorrect && popScale !== 1.0) {
           sc = popScale;
         }
@@ -1043,32 +1362,38 @@ export function drawQuizFrame(ctx, {
       ctx.scale(sc, sc);
       ctx.translate(-cx, -(optY + oL.h / 2));
 
-      // Box background & border
       const highlighted = liftMode || (revealAnswer && isCorrect);
       if (highlighted) {
-        ctx.shadowColor = "rgba(46, 204, 113, 0.36)";
-        ctx.shadowBlur = 24 * scale;
-        ctx.shadowOffsetY = liftMode ? 6 * scale : 0;
+        ctx.shadowColor = "rgba(34, 197, 94, 0.34)";
+        ctx.shadowBlur = 22 * scale;
+        ctx.shadowOffsetY = liftMode ? 5 * scale : 0;
       }
       ctx.fillStyle = highlighted ? colors.correct_bg : colors.opt_bg;
       ctx.strokeStyle = highlighted ? colors.correct_border : colors.opt_border;
-      ctx.lineWidth = (highlighted ? 3 : 2) * scale;
+      ctx.lineWidth = (highlighted ? 2.8 : 1.8) * scale;
       roundRectPath(ctx, padX, optY, contentW, oL.h, 14 * scale);
       ctx.fill();
       ctx.shadowColor = "transparent";
       ctx.stroke();
 
-      // Letter badge (Right side)
-      ctx.font = fontStr(900, Math.round(oL.effOptFs * 1.02), fontFamily);
+      // Letter Badge Pill (Right side)
+      const pillX = contentRight - L.optPadX - L.letterPillW;
+      const pillY = optY + (oL.h - L.letterPillH) / 2;
+      ctx.fillStyle = highlighted
+        ? "rgba(255, 255, 255, 0.22)"
+        : hexToRgba(colors.accent, colors.is_light ? 0.14 : 0.16);
+      roundRectPath(ctx, pillX, pillY, L.letterPillW, L.letterPillH, 10 * scale);
+      ctx.fill();
+
+      ctx.font = fontStr(900, Math.round(oL.effOptFs * 0.94), fontFamily);
       ctx.direction = "rtl";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillStyle = highlighted ? "#FFFFFF" : colors.accent;
-      const letterX = contentRight - L.optPadX - L.letterColW / 2;
-      ctx.fillText(oL.opt.letter, letterX, optY + oL.h / 2 + 1);
+      ctx.fillText(oL.opt.letter, pillX + L.letterPillW / 2, optY + oL.h / 2 + 1);
 
       // Option text
-      const textXRight = contentRight - L.optPadX - L.letterColW - 10 * scale;
+      const textXRight = pillX - 14 * scale;
       const textTotalH = oL.lines.length * oL.optLH;
       const textTopY = optY + (oL.h - textTotalH) / 2;
       drawRichLines(ctx, oL.lines, {
@@ -1080,19 +1405,20 @@ export function drawQuizFrame(ctx, {
         textColor: colors.text,
         accentColor: colors.accent,
         isLight: colors.is_light,
-        forceWhite: highlighted
+        forceWhite: highlighted,
+        maxLineWidth: oL.optTextMaxW
       });
 
       // Check circle in Lift mode (Left side)
       if (liftMode) {
-        const cr = Math.round(19 * scale);
+        const cr = Math.round(Math.max(18 * scale, oL.effOptFs * 0.52));
         const ccx = padX + L.optPadX + cr;
         const ccy = optY + oL.h / 2;
-        ctx.fillStyle = "rgba(255,255,255,0.22)";
+        ctx.fillStyle = "rgba(255,255,255,0.24)";
         ctx.beginPath();
         ctx.arc(ccx, ccy, cr, 0, Math.PI * 2);
         ctx.fill();
-        ctx.font = fontStr(900, Math.round(23 * scale), fontFamily);
+        ctx.font = fontStr(900, Math.round(cr * 1.2), fontFamily);
         ctx.fillStyle = "#FFFFFF";
         ctx.textAlign = "center";
         ctx.fillText("✓", ccx, ccy + 1);
@@ -1101,73 +1427,76 @@ export function drawQuizFrame(ctx, {
       ctx.restore();
     }
 
-    optY += oL.h + L.optGap;
+    optY += oL.h + effOptGap;
   }
 
   // --- DRAW EXPLANATION (Box or 3 Structured Cards) ---
-  if (showExp) {
+  if (drawExpNow && layoutIncludesExp) {
     const ea = state.expAlpha !== undefined ? state.expAlpha : 1.0;
-    const expStartY = liftMode
-      ? curY + L.optsTotalH + L.expGap
-      : Math.max(curY + L.optsTotalH + L.expGap, contentBot - L.expH);
+    const expStartY = curY + L.optsTotalH + L.expGap;
+    const availExpH = Math.max(40 * scale, contentBot - expStartY);
 
     ctx.save();
     ctx.globalAlpha = Math.max(0, Math.min(1, ea));
-    ctx.translate(0, (1.0 - ea) * 20 * scale);
+    ctx.translate(0, (1.0 - ea) * 18 * scale);
 
     if (expLayout === "cards" && L.expCardLayouts && L.expCardLayouts.length > 0) {
       const verticalCards = liftMode || isPortrait;
-      const borderColors = { core: "#56B4FF", rule: "#34D399", elim: "#FB7185" };
+      const borderColors = { core: "#38BDF8", rule: "#34D399", elim: "#FB7185" };
 
       if (verticalCards) {
         let cyCard = expStartY;
-        // Center cards vertically if extra room in lift mode
-        const remSpace = contentBot - expStartY - L.expH;
-        if (remSpace > 12 * scale) cyCard += Math.min(remSpace * 0.35, 36 * scale);
+        const remSpace = availExpH - L.expH;
+        if (remSpace > 10 * scale) cyCard += Math.min(remSpace * 0.36, 34 * scale);
 
         for (const cL of L.expCardLayouts) {
           drawStructuredCard(ctx, padX, cyCard, cL, colors, borderColors[cL.card.kind] || colors.accent, fontFamily, scale);
           cyCard += cL.h + L.cardGap;
         }
       } else {
-        // Horizontal row from Right to Left
         let cxRight = contentRight;
+        const startY = Math.max(expStartY, contentBot - L.expH);
         for (const cL of L.expCardLayouts) {
           const cx = cxRight - cL.cardW;
-          drawStructuredCard(ctx, cx, expStartY, cL, colors, borderColors[cL.card.kind] || colors.accent, fontFamily, scale);
+          drawStructuredCard(ctx, cx, startY, cL, colors, borderColors[cL.card.kind] || colors.accent, fontFamily, scale);
           cxRight = cx - L.cardGap;
         }
       }
     } else if (L.expBoxLines) {
-      const boxH = liftMode ? Math.min(contentBot - expStartY, Math.max(L.expH, (contentBot - expStartY) * 0.72)) : Math.min(contentBot - expStartY, L.expH);
-      const effExpFs = liftMode ? Math.round(L.expFs * 1.06) : L.expFs;
+      const boxH = liftMode
+        ? Math.min(availExpH, Math.max(L.expH, availExpH * 0.94))
+        : Math.min(availExpH, L.expH);
+      const boxY = liftMode ? expStartY : Math.max(expStartY, contentBot - boxH);
 
       ctx.fillStyle = colors.exp_bg;
       ctx.strokeStyle = liftMode ? colors.accent : colors.exp_border;
       ctx.lineWidth = 2 * scale;
-      roundRectPath(ctx, padX, expStartY, contentW, boxH, 15 * scale);
+      roundRectPath(ctx, padX, boxY, contentW, boxH, 15 * scale);
       ctx.fill();
       ctx.stroke();
 
       if (liftMode) {
-        // Right accent strip
         ctx.save();
-        roundRectPath(ctx, padX, expStartY, contentW, boxH, 15 * scale);
+        roundRectPath(ctx, padX, boxY, contentW, boxH, 15 * scale);
         ctx.clip();
         ctx.fillStyle = colors.accent;
-        ctx.fillRect(contentRight - 6 * scale, expStartY, 6 * scale, boxH);
+        ctx.fillRect(contentRight - 6 * scale, boxY, 6 * scale, boxH);
         ctx.restore();
       }
 
+      const textH = L.expBoxLines.length * L.expLH;
+      const textTopY = boxY + Math.max(L.expPadY, (boxH - textH) / 2);
+
       drawRichLines(ctx, L.expBoxLines, {
-        xRight: contentRight - L.expPadX - (liftMode ? 4 * scale : 0),
-        yTop: expStartY + L.expPadY,
-        fontSize: effExpFs,
+        xRight: contentRight - L.expPadX - (liftMode ? 5 * scale : 0),
+        yTop: textTopY,
+        fontSize: L.expFs,
         lineHeightPx: L.expLH,
         fontFamily,
         textColor: colors.text,
         accentColor: colors.accent,
-        isLight: colors.is_light
+        isLight: colors.is_light,
+        maxLineWidth: L.expTextMaxW
       });
     }
 
@@ -1176,6 +1505,14 @@ export function drawQuizFrame(ctx, {
 
   // --- WATERMARK ---
   drawWatermark(ctx, width, height, cfg, colors, assets);
+
+  return {
+    qFs: Math.round(L.qFs),
+    optFs: Math.round(L.optFs),
+    expFs: Math.round(L.expFs),
+    fillPct: Math.min(100, Math.round((L.totalNeeded / Math.max(1, availAfterHeader)) * 100)),
+    fitsAll: L.totalNeeded <= availAfterHeader + 2 && L.fitsHorizontal
+  };
 }
 
 function drawStructuredCard(ctx, x, y, cL, colors, stripColor, fontFamily, scale) {
@@ -1183,37 +1520,35 @@ function drawStructuredCard(ctx, x, y, cL, colors, stripColor, fontFamily, scale
   ctx.fillStyle = colors.exp_bg;
   ctx.strokeStyle = colors.exp_border;
   ctx.lineWidth = 1.5 * scale;
-  roundRectPath(ctx, x, y, cL.cardW, cL.h, 14 * scale);
+  roundRectPath(ctx, x, y, cL.cardW, cL.h, 13 * scale);
   ctx.fill();
   ctx.stroke();
 
-  // Right colored border strip
   ctx.save();
-  roundRectPath(ctx, x, y, cL.cardW, cL.h, 14 * scale);
+  roundRectPath(ctx, x, y, cL.cardW, cL.h, 13 * scale);
   ctx.clip();
   ctx.fillStyle = stripColor;
   ctx.fillRect(x + cL.cardW - 5 * scale, y, 5 * scale, cL.h);
   ctx.restore();
 
-  // Card header
   ctx.font = fontStr(900, cL.headFs, fontFamily);
   ctx.direction = "rtl";
   ctx.textAlign = "right";
   ctx.textBaseline = "middle";
   ctx.fillStyle = colors.accent;
-  const headY = y + cL.cPadY + (cL.headFs * 1.35) / 2;
-  ctx.fillText(`${cL.card.icon} ${cL.card.title}`, x + cL.cardW - cL.cPadX - 4 * scale, headY);
+  const headY = y + cL.cPadY + (cL.headFs * 1.3) / 2;
+  ctx.fillText(`${cL.card.icon} ${cL.card.title}`, x + cL.cardW - cL.cPadX - 4 * scale, headY, cL.cardTextW);
 
-  // Card body
   drawRichLines(ctx, cL.lines, {
     xRight: x + cL.cardW - cL.cPadX - 4 * scale,
-    yTop: y + cL.cPadY + cL.headFs * 1.35 + 4 * scale,
+    yTop: y + cL.cPadY + cL.headFs * 1.3 + 4 * scale,
     fontSize: cL.bodyFs,
     lineHeightPx: cL.bodyLH,
     fontFamily,
     textColor: colors.text,
     accentColor: colors.accent,
-    isLight: colors.is_light
+    isLight: colors.is_light,
+    maxLineWidth: cL.cardTextW
   });
   ctx.restore();
 }
@@ -1240,7 +1575,6 @@ export function drawTransitionFrame(ctx, canvasA, canvasB, kind, progress) {
     const nh = h * sc;
     ctx.drawImage(canvasB, (w - nw) / 2, (h - nh) / 2, nw, nh);
   } else {
-    // fade
     ctx.drawImage(canvasA, 0, 0);
     ctx.globalAlpha = e;
     ctx.drawImage(canvasB, 0, 0);
