@@ -86,13 +86,71 @@ const SUB_TO_NORMAL = {
   "⁺": " موجب ", "⁻": " سالب "
 };
 
+export const DEFAULT_PRONUNCIATION_RULES = `Fe²⁺ = أيون الحديد الثنائي
+Ti⁴⁺ = أيون التيتانيوم الرباعي
+Mn²⁺ = أيون المنجنيز الثنائي
+FeCl₃ = كلوريد الحديد الثلاثي
+Fe(OH)₃ = هيدروكسيد الحديد الثلاثي
+Fe₂O₃ = أكسيد الحديد الثلاثي
+NH₄OH = هيدروكسيد الأمونيوم
+KMnO₄ = برمنجنات البوتاسيوم
+CO₂ = ثاني أكسيد الكربون
+AlO₂⁻ = أيون الألومينات
+CH₃COOH = حمض الأسيتيك
+(X) = إكس
+(B) = بي
+II = الثنائي`;
+
+const CHOICE_LETTER_SPOKEN = {
+  "أ": "ألف",
+  "ب": "ب",
+  "ج": "جيم",
+  "د": "دال",
+  "ه": "هاء"
+};
+
+function escapeRegExp(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function parseCustomPronunciationRules(rulesText) {
+  const list = [];
+  for (const rawLine of String(rulesText || "").split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    const sepIdx = line.indexOf("=") >= 0 ? line.indexOf("=") : line.indexOf("->");
+    if (sepIdx <= 0) continue;
+    const sepLen = line[sepIdx] === "=" ? 1 : 2;
+    const key = line.slice(0, sepIdx).trim();
+    const val = line.slice(sepIdx + sepLen).trim();
+    if (key && val) list.push([key, val]);
+  }
+  list.sort((a, b) => b[0].length - a[0].length);
+  return list;
+}
+
 /**
  * Normalizes Arabic scientific text (chemistry/physics/math formulas)
  * into clean, natural spoken Arabic before sending to any TTS engine.
  */
-export function normalizeSpeechText(rawText) {
+export function normalizeSpeechText(rawText, customRulesText = "") {
   let t = String(rawText || "").trim();
   if (!t) return "";
+
+  // Contextual ion phrases first to prevent duplicated "أيونات أيون"
+  t = t.replace(/لأيونات\s+AlO[₂2][⁻\-]/g, "لأيونات الألومينات");
+  t = t.replace(/أيونات\s+AlO[₂2][⁻\-]/g, "أيونات الألومينات");
+
+  // Detach Arabic conjunction 'و' attached directly to Latin/chemical tokens (e.g. وFe²⁺)
+  t = t.replace(/و(?=[A-Za-z])/g, "و ");
+
+  // Apply user-customizable pronunciation dictionary first
+  const customRules = parseCustomPronunciationRules(customRulesText);
+  for (const [sym, spoken] of customRules) {
+    const isAsciiWord = /^[A-Za-z0-9]+$/.test(sym);
+    const pat = new RegExp(isAsciiWord ? `\\b${escapeRegExp(sym)}\\b` : escapeRegExp(sym), "g");
+    t = t.replace(pat, ` ${spoken} `);
+  }
 
   // Remove state markers like (s), (aq), (l), (g)
   t = t.replace(/\(\s*(?:aq|s|l|g)\s*\)/gi, "");
@@ -101,6 +159,12 @@ export function normalizeSpeechText(rawText) {
   for (const [pat, spoken] of CHEM_SPOKEN_MAP) {
     t = t.replace(pat, ` ${spoken} `);
   }
+
+  // Smoothly pronounce parenthesized Arabic choice letters like (أ) و(ج) و(د)
+  t = t.replace(/(و?)\(\s*([أبجده])\s*\)/g, (_, pref, ltr) => {
+    const sp = CHOICE_LETTER_SPOKEN[ltr] || ltr;
+    return pref === "و" ? ` و ${sp} ` : ` ${sp} `;
+  });
 
   // Arrows & math operators
   t = t.replace(/⇌/g, " في اتزان مع ");
@@ -116,37 +180,57 @@ export function normalizeSpeechText(rawText) {
   t = t.replace(/[₀-₉⁰-⁹⁺⁻]/g, (ch) => SUB_TO_NORMAL[ch] || ch);
 
   // Clean whitespace & punctuation
+  t = t.replace(/\s+([،,.؟!])/g, "$1");
   t = t.replace(/\s+/g, " ").trim();
+  t = t.replace(/\bو\s+(أيون|الاختيار|ألف|جيم|دال)\b/g, (_, w) => `و${w}`);
   return t;
 }
 
 /**
  * Builds natural spoken scripts for a question according to voiceScope:
- * "q_exp" | "q_opts_exp" | "exp_only" | "q_only"
+ * "q_ans_exp" | "q_exp" | "q_opts_exp" | "exp_only" | "q_only"
  */
-export function buildQuestionScripts(q, scope = "q_exp") {
-  const qClean = normalizeSpeechText(q.questionRaw);
+export function buildQuestionScripts(q, scope = "q_ans_exp", opts = {}) {
+  const customRules = opts.customPronunciation ?? DEFAULT_PRONUNCIATION_RULES;
+  const qClean = normalizeSpeechText(q.questionRaw, customRules);
   const corrOpt = q.options[q.correctIndex];
-  const corrText = corrOpt ? normalizeSpeechText(corrOpt.raw) : "";
-  const expClean = normalizeSpeechText(q.expRaw);
+  const corrText = corrOpt ? normalizeSpeechText(corrOpt.raw, customRules) : "";
+  const expClean = normalizeSpeechText(q.expRaw, customRules);
+  const speakQNumPrefix = opts.speakQNumPrefix !== undefined
+    ? !!opts.speakQNumPrefix
+    : scope !== "q_ans_exp";
+  const answerPhraseTpl = (opts.answerPhrase || "الإجابة الصح هي {letter}").trim();
 
   let qScript = "";
   let optsScript = "";
+  let ansScript = "";
   let expScript = "";
 
-  if (scope === "q_exp" || scope === "q_opts_exp" || scope === "q_only") {
-    qScript = `السؤال رقم ${q.num}. ${qClean}`;
+  if (scope === "q_ans_exp" || scope === "q_exp" || scope === "q_opts_exp" || scope === "q_only") {
+    qScript = speakQNumPrefix ? `السؤال رقم ${q.num}. ${qClean}` : qClean;
   }
 
   if (scope === "q_opts_exp") {
-    const parts = q.options.map((o) => `${o.letter}، ${normalizeSpeechText(o.raw)}`);
+    const parts = q.options.map((o) => `${CHOICE_LETTER_SPOKEN[o.letter] || o.letter}، ${normalizeSpeechText(o.raw, customRules)}`);
     optsScript = parts.join(". ");
   }
 
-  if (scope === "q_exp" || scope === "q_opts_exp" || scope === "exp_only") {
+  if (scope === "q_ans_exp") {
+    if (corrOpt) {
+      const spokenLetter = CHOICE_LETTER_SPOKEN[corrOpt.letter] || corrOpt.letter;
+      ansScript = answerPhraseTpl
+        .replace(/\{letter\}/g, spokenLetter)
+        .replace(/\{text\}/g, corrText);
+      if (!/[.؟!]$/.test(ansScript)) ansScript += ".";
+    }
+    if (expClean) {
+      expScript = expClean;
+    }
+  } else if (scope === "q_exp" || scope === "q_opts_exp" || scope === "exp_only") {
     const pieces = [];
     if (corrOpt) {
-      pieces.push(`الإجابة الصحيحة هي ${corrOpt.letter}، ${corrText}.`);
+      const spokenLetter = CHOICE_LETTER_SPOKEN[corrOpt.letter] || corrOpt.letter;
+      pieces.push(`الإجابة الصحيحة هي ${spokenLetter}، ${corrText}.`);
     }
     if (expClean) {
       pieces.push(expClean);
@@ -154,7 +238,7 @@ export function buildQuestionScripts(q, scope = "q_exp") {
     expScript = pieces.join(" ");
   }
 
-  return { qScript, optsScript, expScript };
+  return { qScript, optsScript, ansScript, expScript };
 }
 
 /**
@@ -181,6 +265,69 @@ function base64ToArrayBuffer(b64) {
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   return bytes.buffer;
+}
+
+// Native Android APK Direct Edge-TTS Bridge (zero external server required!)
+const ANDROID_TTS_PENDING = new Map();
+let ANDROID_TTS_SEQ = 0;
+
+if (typeof window !== "undefined") {
+  window.__onAndroidTtsResult = (reqId, b64Audio, errMsg) => {
+    const pending = ANDROID_TTS_PENDING.get(reqId);
+    if (!pending) return;
+    ANDROID_TTS_PENDING.delete(reqId);
+    if (errMsg) {
+      pending.reject(new Error(errMsg));
+    } else if (!b64Audio) {
+      pending.reject(new Error("لم يصل ملف صوتي من خدمة Edge TTS."));
+    } else {
+      pending.resolve(base64ToArrayBuffer(b64Audio));
+    }
+  };
+}
+
+export function isNativeAndroidEdgeTtsAvailable() {
+  return typeof window !== "undefined" &&
+    !!window.QuizStudioAndroid &&
+    typeof window.QuizStudioAndroid.synthesizeEdgeTtsAsync === "function";
+}
+
+function synthesizeViaAndroidBridge(text, voice, rate, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      return reject(new DOMException("تم إلغاء التصدير", "AbortError"));
+    }
+    const reqId = `tts_${++ANDROID_TTS_SEQ}_${Date.now()}`;
+    const onAbort = () => {
+      ANDROID_TTS_PENDING.delete(reqId);
+      reject(new DOMException("تم إلغاء التصدير", "AbortError"));
+    };
+    if (signal) signal.addEventListener("abort", onAbort, { once: true });
+
+    ANDROID_TTS_PENDING.set(reqId, {
+      resolve: (buf) => {
+        if (signal) signal.removeEventListener("abort", onAbort);
+        resolve(buf);
+      },
+      reject: (err) => {
+        if (signal) signal.removeEventListener("abort", onAbort);
+        reject(err);
+      }
+    });
+
+    try {
+      window.QuizStudioAndroid.synthesizeEdgeTtsAsync(
+        reqId,
+        text,
+        voice || "ar-EG-ShakirNeural",
+        rate || "+5%"
+      );
+    } catch (e) {
+      ANDROID_TTS_PENDING.delete(reqId);
+      if (signal) signal.removeEventListener("abort", onAbort);
+      reject(e);
+    }
+  });
 }
 
 // Session-level TTS cache to avoid regenerating identical text
@@ -215,28 +362,38 @@ export async function synthesizeTextSegment(text, voiceCfg, signal) {
 
   if (provider === "edge") {
     const base = (voiceCfg.serverUrl || "").trim().replace(/\/+$/, "");
-    const endpoint = base ? `${base}/api/tts` : "/api/tts";
-    const resp = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        text: cleanText,
-        voice: voiceCfg.edgeVoice || "ar-EG-ShakirNeural",
-        rate: voiceCfg.edgeRate || "+0%"
-      }),
-      signal
-    });
-    if (!resp.ok) {
-      let detail = `تعذر الاتصال بخدمة Edge TTS (${resp.status}).`;
-      try {
-        const j = await resp.json();
-        if (j?.detail) detail = j.detail;
-      } catch (_) {}
-      throw new Error(
-        `${detail}\nتلميح: يعمل Edge TTS تلقائياً عند تشغيل الموقع عبر السيرفر Docker / Hugging Face Spaces أو إدخال رابط السيرفر.`
+    // Inside Android APK: use built-in native Edge TTS client directly unless custom server URL is explicitly set
+    if (!base && isNativeAndroidEdgeTtsAvailable()) {
+      audioBuf = await synthesizeViaAndroidBridge(
+        cleanText,
+        voiceCfg.edgeVoice || "ar-EG-ShakirNeural",
+        voiceCfg.edgeRate || "+5%",
+        signal
       );
+    } else {
+      const endpoint = base ? `${base}/api/tts` : "/api/tts";
+      const resp = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: cleanText,
+          voice: voiceCfg.edgeVoice || "ar-EG-ShakirNeural",
+          rate: voiceCfg.edgeRate || "+5%"
+        }),
+        signal
+      });
+      if (!resp.ok) {
+        let detail = `تعذر الاتصال بخدمة Edge TTS (${resp.status}).`;
+        try {
+          const j = await resp.json();
+          if (j?.detail) detail = j.detail;
+        } catch (_) {}
+        throw new Error(
+          `${detail}\nتلميح: يعمل Edge TTS مجاناً ومباشرة داخل تطبيق الأندرويد (APK) بدون سيرفر، أو عبر سيرفر Docker / Hugging Face Spaces في المتصفح.`
+        );
+      }
+      audioBuf = await resp.arrayBuffer();
     }
-    audioBuf = await resp.arrayBuffer();
   } else if (provider === "gemini") {
     const apiKey = (voiceCfg.geminiKey || "").trim();
     if (!apiKey) {
@@ -392,7 +549,12 @@ export async function prepareVoiceTracksForQuestions({
     return result;
   }
 
-  const scope = voiceCfg.scope || "q_exp";
+  const scope = voiceCfg.scope || "q_ans_exp";
+  const scriptOpts = {
+    customPronunciation: voiceCfg.customPronunciation ?? DEFAULT_PRONUNCIATION_RULES,
+    answerPhrase: voiceCfg.answerPhrase || "الإجابة الصح هي {letter}",
+    speakQNumPrefix: voiceCfg.speakQNumPrefix
+  };
   const total = questions.length;
 
   for (let i = 0; i < total; i++) {
@@ -401,7 +563,7 @@ export async function prepareVoiceTracksForQuestions({
     const pct = Math.round(2 + (i / Math.max(1, total)) * 24);
     onProgress?.(pct, `🎙️ جاري توليد الصوت الطبيعي لسؤال ${q.num} (${i + 1} من ${total})...`);
 
-    const { qScript, optsScript, expScript } = buildQuestionScripts(q, scope);
+    const { qScript, optsScript, ansScript, expScript } = buildQuestionScripts(q, scope, scriptOpts);
     const entry = {};
 
     if (qScript) {
@@ -409,6 +571,9 @@ export async function prepareVoiceTracksForQuestions({
     }
     if (optsScript) {
       entry.opts = await synthesizeTextSegment(optsScript, voiceCfg, signal);
+    }
+    if (ansScript) {
+      entry.ans = await synthesizeTextSegment(ansScript, voiceCfg, signal);
     }
     if (expScript) {
       entry.exp = await synthesizeTextSegment(expScript, voiceCfg, signal);
@@ -430,12 +595,12 @@ export async function prepareVoiceTracksForQuestions({
 /**
  * Instant offline browser speech preview (Web Speech API)
  */
-export function speakBrowserPreview(text) {
+export function speakBrowserPreview(text, customPronunciation = DEFAULT_PRONUNCIATION_RULES) {
   if (!("speechSynthesis" in window)) return false;
   window.speechSynthesis.cancel();
-  const utter = new SpeechSynthesisUtterance(normalizeSpeechText(text));
+  const utter = new SpeechSynthesisUtterance(normalizeSpeechText(text, customPronunciation));
   utter.lang = "ar-EG";
-  utter.rate = 0.96;
+  utter.rate = 0.98;
   const voices = window.speechSynthesis.getVoices() || [];
   const arVoice =
     voices.find((v) => /ar[-_]EG/i.test(v.lang)) ||
@@ -450,12 +615,14 @@ export function speakBrowserPreview(text) {
  * 100% natural Arabic MP3 voiceovers for hundreds of questions using Edge-TTS (no API key!)
  * or XTTS-v2, packaged in a ZIP ready to upload right back into the studio.
  */
-export function buildColabBatchTtsScript(questions, voiceId = "ar-EG-ShakirNeural", scope = "q_exp") {
+export function buildColabBatchTtsScript(questions, voiceId = "ar-EG-ShakirNeural", scope = "q_ans_exp", opts = {}) {
+  const rate = opts.edgeRate || "+5%";
   const items = questions.map((q) => {
-    const scripts = buildQuestionScripts(q, scope);
+    const scripts = buildQuestionScripts(q, scope, opts);
     return {
       num: q.num,
       q: scripts.qScript,
+      ans: scripts.ansScript,
       exp: scripts.expScript
     };
   });
@@ -470,7 +637,7 @@ export function buildColabBatchTtsScript(questions, voiceId = "ar-EG-ShakirNeura
 import asyncio, os, zipfile, edge_tts
 
 VOICE = "${voiceId}"  # جرب: ar-EG-ShakirNeural أو ar-EG-SalmaNeural أو ar-SA-HamedNeural
-RATE = "+0%"
+RATE = "${rate}"
 ITEMS = ${JSON.stringify(items, null, 2)}
 
 os.makedirs("quiz_voices", exist_ok=True)
@@ -481,6 +648,9 @@ async def main():
         if item.get("q"):
             p = f"quiz_voices/{n}_q.mp3"
             await edge_tts.Communicate(item["q"], VOICE, rate=RATE).save(p)
+        if item.get("ans"):
+            p = f"quiz_voices/{n}_ans.mp3"
+            await edge_tts.Communicate(item["ans"], VOICE, rate=RATE).save(p)
         if item.get("exp"):
             p = f"quiz_voices/{n}_exp.mp3"
             await edge_tts.Communicate(item["exp"], VOICE, rate=RATE).save(p)

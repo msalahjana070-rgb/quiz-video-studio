@@ -5,6 +5,7 @@ import { Muxer, ArrayBufferTarget } from "../vendor/mp4-muxer.mjs";
 import { buildFullSoundtrack, SAMPLE_RATE } from "./audio.js";
 import {
   SIZE_DIMS,
+  drawBumperFrame,
   drawQuizFrame,
   drawSplashFrame,
   drawTransitionFrame
@@ -12,6 +13,7 @@ import {
 
 export const FPS = 30;
 const TRANS_DUR = 0.30;
+const Q_SLIDE_IN_DUR = 0.38;
 
 /**
  * Computes the complete deterministic timeline of scenes and SFX events.
@@ -28,6 +30,10 @@ export function buildTimeline(cfg, questions, voiceTracksMap = null) {
   const timerSec = Math.max(0, parseInt(cfg.timerSec ?? 3, 10));
   const ansHoldSec = Number(cfg.ansHoldSec ?? 1.5);
   const expHoldBase = Number(cfg.expHoldSec ?? 5.5);
+  const postExpPauseSec = Math.max(0, Number(cfg.postExpPauseSec ?? 1.0));
+  const enableBumper = !!cfg.enableQuestionBumper;
+  const bumperSec = Math.max(0.5, Number(cfg.bumperSec ?? 1.0));
+  const silentTimer = !!cfg.silentTimer;
   const autoTiming = !!cfg.autoTiming;
   const answerMode = cfg.answerMode || "lift";
   const transKind = cfg.transition || "fade";
@@ -74,9 +80,27 @@ export function buildTimeline(cfg, questions, voiceTracksMap = null) {
       qRead = Math.max(qRead, vTrack.q.duration + 0.45);
     }
 
-    let expHold = expHoldBase + (autoTiming ? Math.min(4.0, Math.max(0, (q.expRaw.length - 120) / 65.0)) : 0);
+    let effAnsHold = Math.max(0.3, ansHoldSec);
+    if (vTrack?.ans?.duration) {
+      effAnsHold = Math.max(effAnsHold, vTrack.ans.duration + 0.30);
+    }
+
+    let expHold = expHoldBase + (autoTiming ? Math.min(4.0, Math.max(0, (q.expRaw.length - 120) / 65.0)) : 0) + postExpPauseSec;
     if (vTrack?.exp?.duration) {
-      expHold = Math.max(expHold, vTrack.exp.duration + 0.65);
+      expHold = Math.max(expHold, vTrack.exp.duration + postExpPauseSec);
+    }
+
+    // Optional 1-second question number transition screen ("السؤال رقم X")
+    if (enableBumper) {
+      sfxEvents.push([curT, "q_in"]);
+      pushSeg({
+        type: "bumper",
+        qNum: q.num,
+        qIndex: idx,
+        totalQ,
+        dur: bumperSec
+      });
+      prevStaticDesc = null; // Bumper has built-in fade/slide transition
     }
 
     const qIntroDesc = {
@@ -91,12 +115,16 @@ export function buildTimeline(cfg, questions, voiceTracksMap = null) {
       showExp: false
     };
 
-    pushTransition(qIntroDesc);
-    sfxEvents.push([curT, "q_in"]);
+    if (!enableBumper) {
+      pushTransition(qIntroDesc);
+      sfxEvents.push([curT, "q_in"]);
+    }
     if (vTrack?.q?.pcm) {
       voiceEvents.push([curT + 0.15, vTrack.q.pcm]);
     }
-    pushSeg({ ...qIntroDesc, dur: qRead });
+    const slideDur = Math.min(Q_SLIDE_IN_DUR, qRead * 0.4);
+    pushSeg({ ...qIntroDesc, stage: "q_in", dur: slideDur });
+    pushSeg({ ...qIntroDesc, stage: "q_read", dur: Math.max(0.1, qRead - slideDur) });
 
     // Staggered Options Reveal (auto-stretched if options voiceover is present)
     const optsStartT = curT;
@@ -107,9 +135,9 @@ export function buildTimeline(cfg, questions, voiceTracksMap = null) {
     }
 
     for (let oc = 1; oc <= q.options.length; oc++) {
-      sfxEvents.push([curT, "opt_pop"]);
-      const animDur = 0.14;
-      const holdDur = Math.max(0.14, effOptStep - animDur);
+      if (!silentTimer) sfxEvents.push([curT, "opt_pop"]);
+      const animDur = 0.12;
+      const holdDur = Math.max(0.08, effOptStep - animDur);
       pushSeg({
         type: "quiz",
         qIndex: idx,
@@ -137,10 +165,12 @@ export function buildTimeline(cfg, questions, voiceTracksMap = null) {
       });
     }
 
-    // Countdown Timer
+    // Countdown Timer (purely silent when silentTimer is enabled)
     if (timerSec > 0) {
       for (let secLeft = timerSec; secLeft >= 1; secLeft--) {
-        sfxEvents.push([curT, secLeft % 2 === 1 ? "tick" : "tock"]);
+        if (!silentTimer) {
+          sfxEvents.push([curT, secLeft % 2 === 1 ? "tick" : "tock"]);
+        }
         pushSeg({
           type: "quiz",
           qIndex: idx,
@@ -158,8 +188,11 @@ export function buildTimeline(cfg, questions, voiceTracksMap = null) {
       }
     }
 
-    // Reveal Answer + Pop
+    // Reveal Answer + Pop (+ synced separate answer voiceover if present)
     sfxEvents.push([curT, "ding"]);
+    if (vTrack?.ans?.pcm) {
+      voiceEvents.push([curT + 0.05, vTrack.ans.pcm]);
+    }
     pushSeg({
       type: "quiz",
       qIndex: idx,
@@ -182,7 +215,7 @@ export function buildTimeline(cfg, questions, voiceTracksMap = null) {
       revealAnswer: true,
       liftedStage: false,
       showExp: false,
-      dur: Math.max(0.3, ansHoldSec)
+      dur: Math.max(0.25, effAnsHold - 0.16)
     };
     pushSeg(ansHoldSeg);
     let lastStatic = ansHoldSeg;
@@ -235,7 +268,7 @@ export function buildTimeline(cfg, questions, voiceTracksMap = null) {
         revealAnswer: true,
         liftedStage: false,
         showExp: hasExp,
-        dur: 0.22
+        dur: 0.30
       });
       const expHoldSeg = {
         type: "quiz",
@@ -259,7 +292,7 @@ export function buildTimeline(cfg, questions, voiceTracksMap = null) {
 
   // 3. Optional Outro Splash
   if (cfg.enableOutro) {
-    const outroDur = Math.max(1.5, Number(cfg.outroSec ?? 3.5));
+    const outroDur = Math.max(1.5, Number(cfg.outroSec ?? 3.0));
     const outroDesc = { type: "splash", kind: "outro" };
     pushTransition(outroDesc);
     sfxEvents.push([curT, "outro"]);
@@ -283,8 +316,23 @@ function renderDescriptor(ctx, desc, localP, tSec, width, height, cfg, assets) {
     return;
   }
 
+  if (desc.type === "bumper") {
+    drawBumperFrame(ctx, {
+      width,
+      height,
+      cfg,
+      qNum: desc.qNum,
+      qIndex: desc.qIndex,
+      totalQ: desc.totalQ,
+      progress: localP,
+      phase: tSec
+    });
+    return;
+  }
+
   const state = {
     phase: tSec,
+    qSlideP: 1.0,
     visibleOpts: desc.visibleOpts,
     revealAnswer: desc.revealAnswer,
     liftedStage: desc.liftedStage,
@@ -298,7 +346,9 @@ function renderDescriptor(ctx, desc, localP, tSec, width, height, cfg, assets) {
     expAlpha: desc.expAlpha ?? 1
   };
 
-  if (desc.stage === "opt_anim") {
+  if (desc.stage === "q_in") {
+    state.qSlideP = easeOutCubic(localP);
+  } else if (desc.stage === "opt_anim") {
     state.optAnimIdx = desc.optAnimIdx;
     state.optAnimP = easeOutCubic(localP);
   } else if (desc.stage === "timer") {
@@ -690,11 +740,16 @@ export async function exportVideoInBrowser({
     ? `H.264 + ${caps.audioMuxCodec.toUpperCase()} + FastStart`
     : "H.264 + FastStart";
 
+  const rawName = (cfg.outputFilename || "").trim().replace(/[^A-Za-z0-9_\-\u0600-\u06FF.]+/g, "_");
+  const cleanFile = rawName
+    ? (rawName.toLowerCase().endsWith(".mp4") ? rawName : `${rawName}.mp4`)
+    : `quiz_q${qf}_to_${ql}.mp4`;
+
   onProgress?.(100, "تم التصدير بنجاح!");
   return {
     blob,
     mimeType: "video/mp4",
-    filename: `quiz_q${qf}_to_${ql}.mp4`,
+    filename: cleanFile,
     durationSec: totalSec,
     sizeMb,
     codecsLabel,

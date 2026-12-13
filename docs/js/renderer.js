@@ -18,6 +18,12 @@ export const SIZE_DIMS = {
 };
 
 export const THEMES = {
+  chemistry_dark: {
+    bg: "#040917", bg2: "#0C1D3E", accent: "#38BDF8", text: "#F8FAFC",
+    opt_bg: "#0F1F44", opt_border: "#25416E", correct_bg: "#0D7A54",
+    correct_border: "#34D399", exp_bg: "#0B1836", exp_border: "#FBBF24",
+    muted: "#93C5FD", badge_text: "#040917", is_light: false
+  },
   navy_gold: {
     bg: "#0F172A", bg2: "#162440", accent: "#E6B84C", text: "#F8FAFC",
     opt_bg: "#1E293B", opt_border: "#334155", correct_bg: "#1E7A48",
@@ -773,6 +779,133 @@ export function drawSplashFrame(ctx, { width, height, cfg, assets, kind = "intro
   }
 }
 
+/**
+ * Draws the sleek 1-second question bumper screen ("السؤال رقم X") with expanding
+ * geometric ring, progress dots, and smooth entrance/exit animation.
+ */
+export function drawBumperFrame(ctx, {
+  width,
+  height,
+  cfg,
+  qNum = 1,
+  qIndex = 0,
+  totalQ = 10,
+  progress = 0.5,
+  phase = 0
+}) {
+  const colors = resolveColors(cfg);
+  const scale = Math.min(width, height) / 720;
+  const fontFamily = cfg.fontFamily || "Cairo";
+  const p = clamp(progress, 0, 1);
+
+  // Smooth spring-like enter (0..0.32) and quick clean exit (0.78..1.0)
+  const enterP = clamp(p / 0.30, 0, 1);
+  const enterEase = 1 - Math.pow(1 - enterP, 3);
+  const exitP = clamp((p - 0.78) / 0.22, 0, 1);
+  const alpha = enterEase * (1 - exitP);
+
+  // Background gradient + optional animated pattern
+  const rad = ctx.createRadialGradient(
+    width * 0.5, height * 0.48, 20,
+    width * 0.5, height * 0.48, Math.max(width, height) * 0.72
+  );
+  rad.addColorStop(0, colors.bg2);
+  rad.addColorStop(1, colors.bg);
+  ctx.fillStyle = rad;
+  ctx.fillRect(0, 0, width, height);
+
+  if (cfg.pattern && cfg.pattern !== "none") {
+    ctx.save();
+    ctx.globalAlpha = 0.75;
+    drawBackground(ctx, width, height, { ...colors, bg: "transparent", bg2: "transparent" }, cfg.pattern, phase);
+    ctx.restore();
+  }
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  const slideX = (1 - enterEase) * 65 * scale - exitP * 45 * scale;
+  ctx.translate(slideX, 0);
+
+  // Expanding pulse ring
+  const ringR = (105 + p * 85) * scale;
+  const ringAlpha = Math.sin(p * Math.PI) * 0.34;
+  ctx.save();
+  ctx.globalAlpha = alpha * ringAlpha;
+  ctx.strokeStyle = colors.accent;
+  ctx.lineWidth = 3 * scale;
+  ctx.beginPath();
+  ctx.arc(width / 2, height / 2, ringR, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+
+  // Top title chip
+  const chipTxt = (cfg.topTitle || "مراجعة الكيمياء — النموذج الثاني").trim();
+  const chipFs = Math.round(21 * scale);
+  ctx.font = fontStr(700, chipFs, fontFamily);
+  const chipW = Math.min(width * 0.78, ctx.measureText(chipTxt).width + 48 * scale);
+  const chipH = Math.round(42 * scale);
+  const chipY = height / 2 - 102 * scale;
+  ctx.fillStyle = hexToRgba(colors.accent, 0.14);
+  ctx.strokeStyle = hexToRgba(colors.accent, 0.48);
+  ctx.lineWidth = 1.6 * scale;
+  roundRectPath(ctx, (width - chipW) / 2, chipY, chipW, chipH, 999);
+  ctx.fill();
+  ctx.stroke();
+  ctx.direction = "rtl";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = colors.accent;
+  ctx.fillText(chipTxt, width / 2, chipY + chipH / 2 + 1, chipW - 20 * scale);
+
+  // Main Headline ("السؤال رقم X")
+  const tpl = (cfg.bumperTitle || "السؤال رقم {n}").trim();
+  const mainLabel = tpl.replace(/\{n\}/g, String(qNum));
+  const headFs = Math.round(76 * scale);
+  ctx.font = fontStr(900, headFs, fontFamily);
+  ctx.fillStyle = colors.text;
+  ctx.shadowColor = hexToRgba(colors.accent, 0.38);
+  ctx.shadowBlur = 28 * scale;
+  ctx.fillText(mainLabel, width / 2, height / 2 + 4 * scale, width * 0.86);
+  ctx.shadowColor = "transparent";
+
+  // Sweeping accent bar
+  const barW = Math.round(240 * scale * clamp(p / 0.55, 0.15, 1));
+  const barH = Math.round(5.5 * scale);
+  const barY = height / 2 + 64 * scale;
+  const barGrad = ctx.createLinearGradient((width - barW) / 2, barY, (width + barW) / 2, barY);
+  barGrad.addColorStop(0, colors.accent);
+  barGrad.addColorStop(1, colors.correct_border || "#34D399");
+  ctx.fillStyle = barGrad;
+  roundRectPath(ctx, (width - barW) / 2, barY, barW, barH, 999);
+  ctx.fill();
+
+  // Progress dots (up to 15 dots cleanly centered)
+  const dotCount = Math.min(Math.max(1, totalQ), 15);
+  const activeIdx = Math.min(dotCount - 1, Math.floor((qIndex / Math.max(1, totalQ)) * dotCount));
+  const dotR = 5 * scale;
+  const activeW = 28 * scale;
+  const dotGap = 10 * scale;
+  const totalDotsW = (dotCount - 1) * (dotR * 2) + activeW + (dotCount - 1) * dotGap;
+  let dx = (width + totalDotsW) / 2; // RTL right-to-left progression
+  const dy = barY + 34 * scale;
+  for (let i = 0; i < dotCount; i++) {
+    const isCur = i === activeIdx;
+    const isPast = i < activeIdx;
+    const w = isCur ? activeW : dotR * 2;
+    dx -= w;
+    ctx.fillStyle = isCur
+      ? colors.accent
+      : isPast
+        ? (colors.correct_border || "#34D399")
+        : hexToRgba(colors.muted, 0.30);
+    roundRectPath(ctx, dx, dy - dotR, w, dotR * 2, 999);
+    ctx.fill();
+    dx -= dotGap;
+  }
+
+  ctx.restore();
+}
+
 export function drawQuizFrame(ctx, {
   width,
   height,
@@ -1289,7 +1422,13 @@ export function drawQuizFrame(ctx, {
 
   curY += Math.round(topOffset);
 
-  // --- DRAW QUESTION + DIAGRAM ---
+  // --- DRAW QUESTION + DIAGRAM (Smooth slide from right on entry) ---
+  const qSlideP = state.qSlideP !== undefined ? clamp(state.qSlideP, 0, 1) : 1.0;
+  ctx.save();
+  if (qSlideP < 1.0) {
+    ctx.globalAlpha = qSlideP;
+    ctx.translate((1.0 - qSlideP) * 95 * scale, 0);
+  }
   drawRichLines(ctx, L.qLines, {
     xRight: contentRight,
     yTop: curY,
@@ -1316,6 +1455,7 @@ export function drawQuizFrame(ctx, {
     ctx.drawImage(diagramImg, dx + padD, dy + padD, diagBoxW - padD * 2, diagBoxH - padD * 2);
     ctx.restore();
   }
+  ctx.restore();
 
   curY += L.qBlockH + L.qGap;
 
@@ -1326,6 +1466,8 @@ export function drawQuizFrame(ctx, {
   const liftP = state.liftP !== undefined ? state.liftP : 1.0;
   const visibleOpts = state.visibleOpts !== undefined ? state.visibleOpts : q.options.length;
   const revealAnswer = !!state.revealAnswer;
+  const wrongDim = clamp(Number(cfg.wrongDimOpacity ?? 0.42), 0.15, 0.90);
+  const showCheck = cfg.showCheckmark !== false;
 
   let optY = curY;
   const effOptGap = L.optGap + extraOptGap;
@@ -1346,7 +1488,7 @@ export function drawQuizFrame(ctx, {
         ty = startOffset;
         sc = 1.0 + 0.028 * Math.sin(liftP * Math.PI);
       } else {
-        if (revealAnswer && !isCorrect) alpha = 0.42;
+        if (revealAnswer && !isCorrect) alpha = wrongDim;
         if (i === optAnimIdx) {
           alpha *= optAnimP;
           ty = (1.0 - optAnimP) * 18 * scale;
@@ -1364,8 +1506,8 @@ export function drawQuizFrame(ctx, {
 
       const highlighted = liftMode || (revealAnswer && isCorrect);
       if (highlighted) {
-        ctx.shadowColor = "rgba(34, 197, 94, 0.34)";
-        ctx.shadowBlur = 22 * scale;
+        ctx.shadowColor = "rgba(34, 197, 94, 0.36)";
+        ctx.shadowBlur = 24 * scale;
         ctx.shadowOffsetY = liftMode ? 5 * scale : 0;
       }
       ctx.fillStyle = highlighted ? colors.correct_bg : colors.opt_bg;
@@ -1409,16 +1551,19 @@ export function drawQuizFrame(ctx, {
         maxLineWidth: oL.optTextMaxW
       });
 
-      // Check circle in Lift mode (Left side)
-      if (liftMode) {
-        const cr = Math.round(Math.max(18 * scale, oL.effOptFs * 0.52));
+      // Glowing Check Circle (✓) on Left side of Correct Option (both Lift & Classic modes)
+      if (highlighted && showCheck) {
+        const cr = Math.round(Math.max(16 * scale, Math.min(24 * scale, oL.effOptFs * 0.52)));
         const ccx = padX + L.optPadX + cr;
         const ccy = optY + oL.h / 2;
-        ctx.fillStyle = "rgba(255,255,255,0.24)";
+        ctx.fillStyle = "#10B981";
+        ctx.shadowColor = "rgba(16, 185, 129, 0.65)";
+        ctx.shadowBlur = 14 * scale;
         ctx.beginPath();
         ctx.arc(ccx, ccy, cr, 0, Math.PI * 2);
         ctx.fill();
-        ctx.font = fontStr(900, Math.round(cr * 1.2), fontFamily);
+        ctx.shadowColor = "transparent";
+        ctx.font = fontStr(900, Math.round(cr * 1.18), fontFamily);
         ctx.fillStyle = "#FFFFFF";
         ctx.textAlign = "center";
         ctx.fillText("✓", ccx, ccy + 1);
@@ -1430,7 +1575,7 @@ export function drawQuizFrame(ctx, {
     optY += oL.h + effOptGap;
   }
 
-  // --- DRAW EXPLANATION (Box or 3 Structured Cards) ---
+  // --- DRAW EXPLANATION (Box or 3 Structured Cards — smooth slide up from bottom) ---
   if (drawExpNow && layoutIncludesExp) {
     const ea = state.expAlpha !== undefined ? state.expAlpha : 1.0;
     const expStartY = curY + L.optsTotalH + L.expGap;
@@ -1438,7 +1583,7 @@ export function drawQuizFrame(ctx, {
 
     ctx.save();
     ctx.globalAlpha = Math.max(0, Math.min(1, ea));
-    ctx.translate(0, (1.0 - ea) * 18 * scale);
+    ctx.translate(0, (1.0 - ea) * 52 * scale);
 
     if (expLayout === "cards" && L.expCardLayouts && L.expCardLayouts.length > 0) {
       const verticalCards = liftMode || isPortrait;
@@ -1469,26 +1614,25 @@ export function drawQuizFrame(ctx, {
       const boxY = liftMode ? expStartY : Math.max(expStartY, contentBot - boxH);
 
       ctx.fillStyle = colors.exp_bg;
-      ctx.strokeStyle = liftMode ? colors.accent : colors.exp_border;
+      ctx.strokeStyle = colors.exp_border || colors.accent;
       ctx.lineWidth = 2 * scale;
       roundRectPath(ctx, padX, boxY, contentW, boxH, 15 * scale);
       ctx.fill();
       ctx.stroke();
 
-      if (liftMode) {
-        ctx.save();
-        roundRectPath(ctx, padX, boxY, contentW, boxH, 15 * scale);
-        ctx.clip();
-        ctx.fillStyle = colors.accent;
-        ctx.fillRect(contentRight - 6 * scale, boxY, 6 * scale, boxH);
-        ctx.restore();
-      }
+      // Right accent strip (golden/accent) for broadcast card clarity
+      ctx.save();
+      roundRectPath(ctx, padX, boxY, contentW, boxH, 15 * scale);
+      ctx.clip();
+      ctx.fillStyle = colors.exp_border || colors.accent;
+      ctx.fillRect(contentRight - 6 * scale, boxY, 6 * scale, boxH);
+      ctx.restore();
 
       const textH = L.expBoxLines.length * L.expLH;
       const textTopY = boxY + Math.max(L.expPadY, (boxH - textH) / 2);
 
       drawRichLines(ctx, L.expBoxLines, {
-        xRight: contentRight - L.expPadX - (liftMode ? 5 * scale : 0),
+        xRight: contentRight - L.expPadX - 6 * scale,
         yTop: textTopY,
         fontSize: L.expFs,
         lineHeightPx: L.expLH,

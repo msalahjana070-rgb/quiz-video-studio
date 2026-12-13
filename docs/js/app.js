@@ -17,6 +17,7 @@ import {
 import {
   SIZE_DIMS,
   THEMES,
+  drawBumperFrame,
   drawQuizFrame,
   drawSplashFrame
 } from "./renderer.js";
@@ -28,35 +29,37 @@ import {
   renderTimelineAt
 } from "./exporter.js";
 import {
+  DEFAULT_PRONUNCIATION_RULES,
   buildColabBatchTtsScript,
   buildQuestionScripts,
   decodeAudioBufferToPcm,
+  isNativeAndroidEdgeTtsAvailable,
   prepareVoiceTracksForQuestions,
   speakBrowserPreview,
   synthesizeTextSegment
 } from "./tts.js";
 
-const STORAGE_KEY = "quiz_video_studio_v3";
+const STORAGE_KEY = "quiz_video_studio_v4";
 const COLOR_SCHEME_KEY = "studio-color-scheme";
 const $ = (id) => document.getElementById(id);
 
 const STATE = {
   editorMode: "bulk", // "bulk" | "visual"
-  previewScene: "question", // "question" | "intro" | "outro"
+  previewScene: "question", // "question" | "bumper" | "intro" | "outro"
   previewPhase: "final", // "q_only" | "opts" | "timer" | "reveal" | "final"
-  answerMode: "lift",
+  answerMode: "classic",
   expLayout: "box",
-  theme: "navy_gold",
+  theme: "chemistry_dark",
   musicStyle: "calm_piano",
-  sizeKey: "1280x720",
+  sizeKey: "1920x1080",
   fontFamily: "Cairo",
-  pattern: "none",
+  pattern: "hex",
   timerStyle: "ring",
   transition: "fade",
   wmPos: "bottom-left",
   engineMode: "browser",
   voiceProvider: "none",
-  voiceScope: "q_exp"
+  voiceScope: "q_ans_exp"
 };
 
 let PARSED_QS = [];
@@ -81,7 +84,8 @@ let IS_TESTING_AUDIO = false;
 let EXPORT_ABORT = null;
 let LAST_VIDEO_URL = null;
 let LAST_VIDEO_BLOB = null;
-let LAST_VIDEO_NAME = "quiz_video.mp4";
+let LAST_VIDEO_NAME = "chemistry_model2.mp4";
+let LAST_NATIVE_VIDEO_URI = null;
 let SAVE_TIMER = null;
 let RENDER_RAF = null;
 let BROWSER_CAPS = null;
@@ -219,13 +223,15 @@ function initPopoverMenu() {
   });
 }
 
-// Accessible 5-Tab Inspector with RTL keyboard navigation & find-in-page beforematch
+// Accessible 5-Tab Inspector with RTL keyboard navigation, mobile bottom nav sync & find-in-page beforematch
 function initInspectorTabs() {
   const tablist = document.querySelector(".inspector-tabs");
   const tabs = Array.from(tablist.querySelectorAll('[role="tab"]'));
   const panels = tabs.map((t) => $(t.dataset.panel));
+  const mbnBtns = Array.from(document.querySelectorAll("#mobileBottomNav .mbn-btn"));
 
-  function activateTab(targetTab, { moveFocus = false } = {}) {
+  function activateTab(targetTab, { moveFocus = false, scrollToInspector = false } = {}) {
+    const targetPanelId = targetTab.dataset.panel;
     tabs.forEach((tab, idx) => {
       const active = tab === targetTab;
       tab.setAttribute("aria-selected", String(active));
@@ -239,12 +245,28 @@ function initInspectorTabs() {
         }
       }
     });
+    mbnBtns.forEach((btn) => {
+      const active = btn.dataset.panel === targetPanelId;
+      btn.classList.toggle("active", active);
+      if (active) btn.setAttribute("aria-current", "page");
+      else btn.removeAttribute("aria-current");
+    });
     targetTab.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (scrollToInspector && window.innerWidth <= 900) {
+      document.querySelector(".inspector-pane")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
     if (moveFocus) targetTab.focus();
   }
 
   tabs.forEach((tab) => {
     tab.addEventListener("click", () => activateTab(tab));
+  });
+
+  mbnBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const t = tabs.find((x) => x.dataset.panel === btn.dataset.panel);
+      if (t) activateTab(t, { scrollToInspector: true });
+    });
   });
 
   tablist.addEventListener("keydown", (e) => {
@@ -291,6 +313,9 @@ function getVoiceConfig() {
   return {
     provider: STATE.voiceProvider,
     scope: STATE.voiceScope,
+    answerPhrase: $("inAnswerPhrase")?.value.trim() || "الإجابة الصح هي {letter}",
+    speakQNumPrefix: !!$("chkSpeakQNum")?.checked,
+    customPronunciation: $("inPronunciationRules")?.value ?? DEFAULT_PRONUNCIATION_RULES,
     voiceVol: parseFloat($("slVoiceVol").value),
     autoDucking: $("chkAutoDuck").checked,
     edgeVoice: $("selEdgeVoice").value,
@@ -312,7 +337,12 @@ function buildConfig() {
   return {
     answerMode: STATE.answerMode,
     expLayout: STATE.expLayout,
+    showCheckmark: $("chkShowCheck") ? $("chkShowCheck").checked : true,
+    wrongDimOpacity: $("slWrongDim") ? parseFloat($("slWrongDim").value) : 0.42,
     highlightKw: $("chkHlKw").checked,
+    enableQuestionBumper: $("chkBumper") ? $("chkBumper").checked : true,
+    bumperTitle: $("inBumperTitle")?.value.trim() || "السؤال رقم {n}",
+    bumperSec: $("slBumperSec") ? parseFloat($("slBumperSec").value) : 1.0,
     theme: STATE.theme,
     useCustomColors: $("chkCustomColors").checked,
     customBg: $("colBg").value,
@@ -326,11 +356,13 @@ function buildConfig() {
     voiceVol: parseFloat($("slVoiceVol").value),
     autoDucking: $("chkAutoDuck").checked,
     autoTiming: $("chkAutoTiming").checked,
+    silentTimer: $("chkSilentTimer") ? $("chkSilentTimer").checked : true,
     qReadSec: parseFloat($("slQRead").value),
     optStepSec: 0.40,
     timerSec: parseInt($("slTimer").value, 10),
     ansHoldSec: parseFloat($("slAnsHold").value),
     expHoldSec: parseFloat($("slExpHold").value),
+    postExpPauseSec: $("slPostExpPause") ? parseFloat($("slPostExpPause").value) : 1.0,
     sizeKey: STATE.sizeKey,
     fontFamily: STATE.fontFamily,
     autoMaxText: $("chkAutoMaxText").checked,
@@ -343,21 +375,22 @@ function buildConfig() {
     timerStyle: STATE.timerStyle,
     transition: STATE.transition,
     totalDisplay: parseInt($("inTotalDisp").value, 10) || 0,
-    topTitle: $("inTopTitle").value.trim() || "مراجعة ليلة الامتحان",
+    topTitle: $("inTopTitle").value.trim() || "مراجعة الكيمياء — النموذج الثاني",
     footRight: $("inFootRight").value.trim(),
     footCenter: $("inFootCenter").value.trim(),
     showProgressLine: $("chkProgLine").checked,
     enableIntro: $("chkIntro").checked,
-    introTitle: $("inIntroTitle").value.trim() || $("inTopTitle").value.trim() || "مراجعة ليلة الامتحان",
+    introTitle: $("inIntroTitle").value.trim() || $("inTopTitle").value.trim() || "مراجعة الكيمياء",
     introSub: $("inIntroSub").value.trim(),
-    introSec: 3.0,
+    introSec: $("slIntroSec") ? parseFloat($("slIntroSec").value) : 3.0,
     enableOutro: $("chkOutro").checked,
     outroTitle: $("inOutroTitle").value.trim(),
     outroSub: $("inOutroSub").value.trim(),
-    outroSec: 3.5,
+    outroSec: $("slOutroSec") ? parseFloat($("slOutroSec").value) : 3.0,
     wmText: $("inWmText").value.trim(),
     wmPos: STATE.wmPos,
-    wmOpacity: parseFloat($("slWmOpacity").value)
+    wmOpacity: parseFloat($("slWmOpacity").value),
+    outputFilename: $("inOutputFilename")?.value.trim() || "chemistry_model2.mp4"
   };
 }
 
@@ -368,6 +401,7 @@ function buildLocalVoiceMap(questions) {
     const rec = RECORDED_VOICE_MAP.get(q.num);
     const up = UPLOADED_VOICE_MAP.get(q.num);
     if (rec?.q || up?.q) entry.q = rec?.q || up?.q;
+    if (up?.ans) entry.ans = up.ans;
     if (rec?.exp || up?.exp) entry.exp = rec?.exp || up?.exp;
     if (up?.full && !entry.q && !entry.exp) entry.exp = up.full;
     if (Object.keys(entry).length) map.set(q.num, entry);
@@ -378,7 +412,7 @@ function buildLocalVoiceMap(questions) {
 function updateSummaryMetrics() {
   const sel = getSelectedQuestions();
   const cfg = buildConfig();
-  const [w, h] = SIZE_DIMS[cfg.sizeKey] || [1280, 720];
+  const [w, h] = SIZE_DIMS[cfg.sizeKey] || [1920, 1080];
   const ratioLabel = w > h ? "16:9" : w < h ? "9:16" : "1:1";
 
   $("topQCount").textContent = String(sel.length);
@@ -499,8 +533,8 @@ function updateScrubberBoundsForCurrentQ() {
   $("scrubTotalTime").textContent = fmtMMSS(totalSec);
 
   const phaseFrac = {
-    q_only: 0.08,
-    opts: 0.32,
+    q_only: 0.14,
+    opts: 0.34,
     timer: 0.50,
     reveal: 0.65,
     final: 0.98
@@ -512,13 +546,32 @@ function updateScrubberBoundsForCurrentQ() {
 
 function renderStaticPreview() {
   const cfg = buildConfig();
-  const [width, height] = SIZE_DIMS[cfg.sizeKey] || [1280, 720];
+  const [width, height] = SIZE_DIMS[cfg.sizeKey] || [1920, 1080];
   const canvas = $("previewCanvas");
   if (canvas.width !== width || canvas.height !== height) {
     canvas.width = width;
     canvas.height = height;
   }
   const ctx = canvas.getContext("2d", { alpha: false });
+
+  if (STATE.previewScene === "bumper") {
+    const q = PARSED_QS[CUR_IDX] || getFallbackQuestion();
+    const totalQ = PARSED_QS.length || 10;
+    drawBumperFrame(ctx, {
+      width,
+      height,
+      cfg,
+      qNum: q.num,
+      qIndex: Math.min(CUR_IDX, totalQ - 1),
+      totalQ,
+      progress: 0.52,
+      phase: 1.0
+    });
+    $("maxFitReadout").textContent = `🎬 شاشة انتقال قبل السؤال — «${(cfg.bumperTitle || "السؤال رقم {n}").replace(/\{n\}/g, String(q.num))}» (${cfg.bumperSec} ث)`;
+    syncFullscreenCanvasIfOpen();
+    updateSummaryMetrics();
+    return;
+  }
 
   if (STATE.previewScene === "intro" || STATE.previewScene === "outro") {
     drawSplashFrame(ctx, {
@@ -530,8 +583,8 @@ function renderStaticPreview() {
       phase: 1.0
     });
     $("maxFitReadout").textContent = STATE.previewScene === "intro"
-      ? "🎬 شاشة المقدمة — تكبير تلقائي للعنوان والوصف"
-      : "🏁 شاشة الختام — تكبير تلقائي للرسالة ورمز QR";
+      ? `🎬 شاشة المقدمة (${cfg.introSec} ث) — تكبير تلقائي للعنوان والوصف`
+      : `🏁 شاشة الختام (${cfg.outroSec} ث) — تكبير تلقائي للرسالة ورمز QR`;
     syncFullscreenCanvasIfOpen();
     updateSummaryMetrics();
     return;
@@ -1347,6 +1400,8 @@ const SLIDER_MAP = [
     const pct = Math.round(parseFloat(v) * 100);
     return pct >= 100 ? "100% (أقصى حجم)" : `${pct}%`;
   }],
+  ["slWrongDim", "valWrongDim", (v) => `${Math.round(v * 100)}%`],
+  ["slBumperSec", "valBumperSec", (v) => `${Number(v).toFixed(1)} ث`],
   ["slMusicVol", "valMusicVol", (v) => `${Math.round(v * 100)}%`],
   ["slSfxVol", "valSfxVol", (v) => `${Math.round(v * 100)}%`],
   ["slVoiceVol", "valVoiceVol", (v) => `${Math.round(v * 100)}%`],
@@ -1354,6 +1409,9 @@ const SLIDER_MAP = [
   ["slTimer", "valTimer", (v) => `${v} ث`],
   ["slAnsHold", "valAnsHold", (v) => `${v} ث`],
   ["slExpHold", "valExpHold", (v) => `${v} ث`],
+  ["slPostExpPause", "valPostExpPause", (v) => `${Number(v).toFixed(1)} ث`],
+  ["slIntroSec", "valIntroSec", (v) => `${Number(v).toFixed(1)} ث`],
+  ["slOutroSec", "valOutroSec", (v) => `${Number(v).toFixed(1)} ث`],
   ["slQSize", "valQSize", (v) => `${v}px`],
   ["slOptSize", "valOptSize", (v) => `${v}px`],
   ["slExpSize", "valExpSize", (v) => `${v}px`],
@@ -1371,11 +1429,14 @@ SLIDER_MAP.forEach(([slId, valId, fmt]) => {
 });
 
 [
-  "inQFrom", "inQTo", "inTotalDisp", "chkHlKw", "chkCustomColors",
-  "colBg", "colAccent", "colText", "colCorrect", "colOpt",
-  "chkAutoTiming", "chkAutoDuck", "inTopTitle", "inFootRight", "inFootCenter",
-  "chkProgLine", "chkIntro", "inIntroTitle", "inIntroSub",
+  "inQFrom", "inQTo", "inTotalDisp", "chkHlKw", "chkShowCheck", "chkBumper",
+  "inBumperTitle", "chkCustomColors", "colBg", "colAccent", "colText",
+  "colCorrect", "colOpt", "chkAutoTiming", "chkSilentTimer", "chkAutoDuck",
+  "inAnswerPhrase", "chkSpeakQNum", "inPronunciationRules",
+  "inTopTitle", "inFootRight", "inFootCenter", "chkProgLine",
+  "chkIntro", "inIntroTitle", "inIntroSub",
   "chkOutro", "inOutroTitle", "inOutroSub", "inWmText", "inServerUrl",
+  "inOutputFilename",
   "selEdgeVoice", "selEdgeRate", "inEdgeServerUrl",
   "inGeminiKey", "selGeminiVoice", "selGeminiStyle", "selGeminiModel",
   "inAzureKey", "inAzureRegion", "selAzureVoice",
@@ -1388,6 +1449,73 @@ SLIDER_MAP.forEach(([slId, valId, fmt]) => {
     scheduleCanvasRender();
     scheduleAutoSave();
   });
+});
+
+// One-Tap Chemistry Model 2 Motion Graphics Preset
+$("btnApplyChemPreset")?.addEventListener("click", () => {
+  $("inQuestions").value = SAMPLES.model2;
+  applySettings({
+    state: {
+      sizeKey: "1920x1080",
+      theme: "chemistry_dark",
+      answerMode: "classic",
+      expLayout: "box",
+      fontFamily: "Cairo",
+      pattern: "hex",
+      timerStyle: "ring",
+      transition: "fade",
+      musicStyle: "none",
+      voiceProvider: isNativeAndroidEdgeTtsAvailable() ? "edge" : (STATE.voiceProvider === "none" ? "edge" : STATE.voiceProvider),
+      voiceScope: "q_ans_exp"
+    },
+    chkAutoMaxText: true,
+    slTextScale: "1.0",
+    chkShowCheck: true,
+    slWrongDim: "0.42",
+    chkHlKw: true,
+    chkBumper: true,
+    inBumperTitle: "السؤال رقم {n}",
+    slBumperSec: "1.0",
+    chkCustomColors: false,
+    slMusicVol: "0",
+    slSfxVol: "0.45",
+    slVoiceVol: "1.0",
+    chkAutoDuck: true,
+    chkAutoTiming: true,
+    chkSilentTimer: true,
+    slQRead: "3.0",
+    slTimer: "3",
+    slAnsHold: "1.5",
+    slExpHold: "5.5",
+    slPostExpPause: "1.0",
+    inAnswerPhrase: "الإجابة الصح هي {letter}",
+    chkSpeakQNum: false,
+    inPronunciationRules: DEFAULT_PRONUNCIATION_RULES,
+    selEdgeVoice: "ar-EG-ShakirNeural",
+    selEdgeRate: "+5%",
+    inTopTitle: "مراجعة الكيمياء — النموذج الثاني",
+    inFootRight: "",
+    inFootCenter: "",
+    chkProgLine: true,
+    chkIntro: true,
+    inIntroTitle: "مراجعة الكيمياء",
+    inIntroSub: "النموذج الثاني (أول 10 أسئلة)",
+    slIntroSec: "3.0",
+    chkOutro: true,
+    inOutroTitle: "انتهت مراجعة أول 10 أسئلة",
+    inOutroSub: "مع أطيب التمنيات بالتفوق والنجاح",
+    slOutroSec: "3.0",
+    inOutputFilename: "chemistry_model2.mp4"
+  });
+  refreshParsed();
+  saveSettingsNow(false);
+  showToast("✨ تم تطبيق قالب فيديو الكيمياء (1080p + صوت مصري +5%) بنجاح!");
+});
+
+$("btnResetPronunciation")?.addEventListener("click", () => {
+  $("inPronunciationRules").value = DEFAULT_PRONUNCIATION_RULES;
+  scheduleAutoSave();
+  showToast("🔄 تم استعادة قاموس النطق الكيميائي الافتراضي");
 });
 
 // Audio Test Button
@@ -1564,6 +1692,7 @@ $("inVoiceFiles").addEventListener("change", async (e) => {
       const decoded = await decodeAudioBufferToPcm(await f.arrayBuffer());
       const entry = UPLOADED_VOICE_MAP.get(qNum) || {};
       if (/_q\b|question|سؤال/.test(cleanName)) entry.q = decoded;
+      else if (/_ans\b|answer|اجابة|إجابة/.test(cleanName)) entry.ans = decoded;
       else if (/_exp\b|exp|شرح|تعليل/.test(cleanName)) entry.exp = decoded;
       else entry.full = decoded;
       UPLOADED_VOICE_MAP.set(qNum, entry);
@@ -1594,7 +1723,8 @@ function downloadColabTtsScript() {
     showToast("⚠️ أضف أسئلة أولاً");
     return;
   }
-  const script = buildColabBatchTtsScript(sel, $("selEdgeVoice").value, STATE.voiceScope);
+  const vCfg = getVoiceConfig();
+  const script = buildColabBatchTtsScript(sel, vCfg.edgeVoice, vCfg.scope, vCfg);
   const blob = new Blob([script], { type: "text/x-python;charset=utf-8" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
@@ -1627,8 +1757,8 @@ $("btnTestVoice").addEventListener("click", async () => {
   const orig = btn.textContent;
   btn.textContent = "⏳ جاري توليد الصوت...";
   try {
-    const scripts = buildQuestionScripts(q, vCfg.scope);
-    const res = await synthesizeTextSegment(scripts.qScript || scripts.expScript, vCfg);
+    const scripts = buildQuestionScripts(q, vCfg.scope, vCfg);
+    const res = await synthesizeTextSegment(scripts.qScript || scripts.ansScript || scripts.expScript, vCfg);
     if (res?.pcm) {
       playPcmBuffer(res.pcm);
       showToast(`🔊 صوت طبيعي جاهز (${res.duration.toFixed(1)} ث)`);
@@ -1644,8 +1774,9 @@ $("btnTestVoice").addEventListener("click", async () => {
 $("btnTestBrowserVoice").addEventListener("click", () => {
   const q = PARSED_QS[CUR_IDX];
   if (!q) return;
-  const scripts = buildQuestionScripts(q, STATE.voiceScope);
-  const ok = speakBrowserPreview(`${scripts.qScript} ${scripts.expScript}`);
+  const vCfg = getVoiceConfig();
+  const scripts = buildQuestionScripts(q, vCfg.scope, vCfg);
+  const ok = speakBrowserPreview(`${scripts.qScript} ${scripts.ansScript} ${scripts.expScript}`, vCfg.customPronunciation);
   showToast(ok ? "🌐 جاري النطق الفوري أوفلاين (للمعاينة فقط)" : "❌ المتصفح لا يدعم النطق الأوفلاين");
 });
 
@@ -1731,6 +1862,28 @@ $("btnCloseResult").addEventListener("click", () => {
   $("exportResultView").hidden = true;
 });
 
+// Streams a rendered MP4 Blob safely into Android MediaStore (Movies/QuizVideoStudio) in 512KB chunks
+async function saveBlobToAndroidGallery(blob, filename) {
+  const bridge = window.QuizStudioAndroid;
+  if (!bridge || typeof bridge.beginSaveVideo !== "function") return null;
+  const uploadId = bridge.beginSaveVideo(filename, blob.type || "video/mp4");
+  if (!uploadId) throw new Error("تعذر فتح مسار حفظ الفيديو على الهاتف");
+
+  const buf = new Uint8Array(await blob.arrayBuffer());
+  const CHUNK = 512 * 1024;
+  for (let offset = 0; offset < buf.length; offset += CHUNK) {
+    const slice = buf.subarray(offset, Math.min(buf.length, offset + CHUNK));
+    let bin = "";
+    for (let i = 0; i < slice.length; i++) bin += String.fromCharCode(slice[i]);
+    const ok = bridge.appendVideoChunk(uploadId, btoa(bin));
+    if (!ok) throw new Error("تعذر كتابة جزء من الفيديو في ذاكرة الهاتف");
+    await new Promise((r) => setTimeout(r, 0));
+  }
+  const savedUri = bridge.finishSaveVideo(uploadId);
+  if (!savedUri) throw new Error("تعذر إنهاء حفظ الفيديو في المعرض");
+  return savedUri;
+}
+
 async function runExport() {
   if (IS_PLAYING_PREVIEW) stopAnimatedPreview();
   const selected = getSelectedQuestions();
@@ -1748,6 +1901,7 @@ async function runExport() {
   $("progText").textContent = "جاري بدء تصدير الفيديو...";
   $("exportStageCard").scrollIntoView({ behavior: "smooth", block: "nearest" });
 
+  try { window.QuizStudioAndroid?.setKeepScreenOn?.(true); } catch (_) {}
   EXPORT_ABORT = new AbortController();
 
   try {
@@ -1769,6 +1923,7 @@ async function runExport() {
       $("resDownload").href = srvRes.downloadUrl;
       $("resDownload").download = srvRes.filename;
       $("resMeta").innerHTML = srvRes.metaHtml;
+      $("btnOpenNativeVideo").hidden = true;
       $("btnShareVideo").hidden = true;
     } else {
       const voiceCfg = getVoiceConfig();
@@ -1795,24 +1950,42 @@ async function runExport() {
       LAST_VIDEO_BLOB = res.blob;
       LAST_VIDEO_NAME = res.filename;
       LAST_VIDEO_URL = URL.createObjectURL(res.blob);
+      LAST_NATIVE_VIDEO_URI = null;
+
+      // Inside Android APK: save directly to Movies/QuizVideoStudio/ automatically
+      if (window.QuizStudioAndroid?.beginSaveVideo) {
+        onProgress(99, "💾 جاري حفظ الفيديو في معرض الهاتف (Movies/QuizVideoStudio)...");
+        LAST_NATIVE_VIDEO_URI = await saveBlobToAndroidGallery(res.blob, res.filename);
+      }
 
       const voiceBadge = voiceTracksMap?.size > 0
         ? ` • 🎙️ ${VOICE_LABELS[voiceCfg.provider] || "تعليق صوتي"}`
         : "";
+
+      const savedNote = LAST_NATIVE_VIDEO_URI
+        ? "✅ تم حفظ الفيديو تلقائياً في معرض الهاتف (Movies/QuizVideoStudio)!"
+        : "✅ فيديو MP4 قياسي جاهز لواتساب ويوتيوب!";
 
       $("exportProgressView").hidden = true;
       $("exportResultView").hidden = false;
       $("resVideo").src = LAST_VIDEO_URL;
       $("resDownload").href = LAST_VIDEO_URL;
       $("resDownload").download = res.filename;
+      $("resDownload").textContent = LAST_NATIVE_VIDEO_URI ? "💾 حفظ نسخة أخرى" : "⬇️ حفظ الفيديو MP4";
       $("resMeta").innerHTML =
-        `✅ فيديو MP4 قياسي جاهز لواتساب ويوتيوب!<br>` +
+        `${savedNote}<br>` +
         `⏱️ المدة: <b dir="ltr">${fmtMMSS(res.durationSec)}</b> (${res.durationSec.toFixed(1)} ث) • ` +
         `📐 الدقة: <b dir="ltr">${res.width}×${res.height}</b> • ` +
         `💾 الحجم: <b dir="ltr">${res.sizeMb} MB</b> • <span dir="ltr">${res.codecsLabel}</span>${voiceBadge}`;
 
-      const testFile = new File([res.blob], res.filename, { type: res.mimeType });
-      $("btnShareVideo").hidden = !(navigator.canShare && navigator.canShare({ files: [testFile] }));
+      if (LAST_NATIVE_VIDEO_URI) {
+        $("btnOpenNativeVideo").hidden = false;
+        $("btnShareVideo").hidden = false;
+      } else {
+        $("btnOpenNativeVideo").hidden = true;
+        const testFile = new File([res.blob], res.filename, { type: res.mimeType });
+        $("btnShareVideo").hidden = !(navigator.canShare && navigator.canShare({ files: [testFile] }));
+      }
     }
 
     showToast("✅ تم إنتاج الفيديو MP4 بنجاح!");
@@ -1826,6 +1999,7 @@ async function runExport() {
     }
   } finally {
     EXPORT_ABORT = null;
+    try { window.QuizStudioAndroid?.setKeepScreenOn?.(false); } catch (_) {}
     $("btnExport").disabled = false;
     $("btnTopExport").disabled = false;
   }
@@ -1834,7 +2008,30 @@ async function runExport() {
 $("btnExport").addEventListener("click", runExport);
 $("btnTopExport").addEventListener("click", runExport);
 
+$("resDownload").addEventListener("click", async (e) => {
+  if (window.QuizStudioAndroid?.beginSaveVideo && LAST_VIDEO_BLOB) {
+    e.preventDefault();
+    try {
+      showToast("⏳ جاري حفظ نسخة في معرض الهاتف...");
+      LAST_NATIVE_VIDEO_URI = await saveBlobToAndroidGallery(LAST_VIDEO_BLOB, LAST_VIDEO_NAME);
+      showToast("✅ تم حفظ الفيديو في Movies/QuizVideoStudio");
+    } catch (err) {
+      showToast(`❌ ${err?.message || err}`);
+    }
+  }
+});
+
+$("btnOpenNativeVideo")?.addEventListener("click", () => {
+  if (LAST_NATIVE_VIDEO_URI && window.QuizStudioAndroid?.openSavedVideo) {
+    window.QuizStudioAndroid.openSavedVideo(LAST_NATIVE_VIDEO_URI);
+  }
+});
+
 $("btnShareVideo").addEventListener("click", async () => {
+  if (LAST_NATIVE_VIDEO_URI && window.QuizStudioAndroid?.shareSavedVideo) {
+    window.QuizStudioAndroid.shareSavedVideo(LAST_NATIVE_VIDEO_URI, LAST_VIDEO_NAME);
+    return;
+  }
   if (!LAST_VIDEO_BLOB) return;
   try {
     const file = new File([LAST_VIDEO_BLOB], LAST_VIDEO_NAME, { type: LAST_VIDEO_BLOB.type });
@@ -1851,7 +2048,12 @@ function collectSettings() {
     state: { ...STATE },
     chkAutoMaxText: $("chkAutoMaxText").checked,
     slTextScale: $("slTextScale").value,
+    chkShowCheck: $("chkShowCheck")?.checked ?? true,
+    slWrongDim: $("slWrongDim")?.value ?? "0.42",
     chkHlKw: $("chkHlKw").checked,
+    chkBumper: $("chkBumper")?.checked ?? true,
+    inBumperTitle: $("inBumperTitle")?.value ?? "السؤال رقم {n}",
+    slBumperSec: $("slBumperSec")?.value ?? "1.0",
     chkCustomColors: $("chkCustomColors").checked,
     colBg: $("colBg").value,
     colAccent: $("colAccent").value,
@@ -1863,10 +2065,15 @@ function collectSettings() {
     slVoiceVol: $("slVoiceVol").value,
     chkAutoDuck: $("chkAutoDuck").checked,
     chkAutoTiming: $("chkAutoTiming").checked,
+    chkSilentTimer: $("chkSilentTimer")?.checked ?? true,
     slQRead: $("slQRead").value,
     slTimer: $("slTimer").value,
     slAnsHold: $("slAnsHold").value,
     slExpHold: $("slExpHold").value,
+    slPostExpPause: $("slPostExpPause")?.value ?? "1.0",
+    inAnswerPhrase: $("inAnswerPhrase")?.value ?? "الإجابة الصح هي {letter}",
+    chkSpeakQNum: $("chkSpeakQNum")?.checked ?? false,
+    inPronunciationRules: $("inPronunciationRules")?.value ?? DEFAULT_PRONUNCIATION_RULES,
     slQSize: $("slQSize").value,
     slOptSize: $("slOptSize").value,
     slExpSize: $("slExpSize").value,
@@ -1877,11 +2084,14 @@ function collectSettings() {
     chkIntro: $("chkIntro").checked,
     inIntroTitle: $("inIntroTitle").value,
     inIntroSub: $("inIntroSub").value,
+    slIntroSec: $("slIntroSec")?.value ?? "3.0",
     chkOutro: $("chkOutro").checked,
     inOutroTitle: $("inOutroTitle").value,
     inOutroSub: $("inOutroSub").value,
+    slOutroSec: $("slOutroSec")?.value ?? "3.0",
     inWmText: $("inWmText").value,
     slWmOpacity: $("slWmOpacity").value,
+    inOutputFilename: $("inOutputFilename")?.value ?? "chemistry_model2.mp4",
     inServerUrl: $("inServerUrl").value,
     selEdgeVoice: $("selEdgeVoice").value,
     selEdgeRate: $("selEdgeRate").value,
@@ -1931,7 +2141,12 @@ function applySettings(s) {
 
   setChk("chkAutoMaxText", s.chkAutoMaxText ?? true);
   setVal("slTextScale", s.slTextScale ?? "1.0");
+  setChk("chkShowCheck", s.chkShowCheck ?? true);
+  setVal("slWrongDim", s.slWrongDim ?? "0.42");
   setChk("chkHlKw", s.chkHlKw);
+  setChk("chkBumper", s.chkBumper ?? true);
+  setVal("inBumperTitle", s.inBumperTitle);
+  setVal("slBumperSec", s.slBumperSec ?? "1.0");
   setChk("chkCustomColors", s.chkCustomColors);
   setVal("colBg", s.colBg);
   setVal("colAccent", s.colAccent);
@@ -1943,10 +2158,15 @@ function applySettings(s) {
   setVal("slVoiceVol", s.slVoiceVol);
   setChk("chkAutoDuck", s.chkAutoDuck);
   setChk("chkAutoTiming", s.chkAutoTiming);
+  setChk("chkSilentTimer", s.chkSilentTimer ?? true);
   setVal("slQRead", s.slQRead);
   setVal("slTimer", s.slTimer);
   setVal("slAnsHold", s.slAnsHold);
   setVal("slExpHold", s.slExpHold);
+  setVal("slPostExpPause", s.slPostExpPause ?? "1.0");
+  setVal("inAnswerPhrase", s.inAnswerPhrase);
+  setChk("chkSpeakQNum", s.chkSpeakQNum);
+  setVal("inPronunciationRules", s.inPronunciationRules);
   setVal("slQSize", s.slQSize);
   setVal("slOptSize", s.slOptSize);
   setVal("slExpSize", s.slExpSize);
@@ -1957,11 +2177,14 @@ function applySettings(s) {
   setChk("chkIntro", s.chkIntro);
   setVal("inIntroTitle", s.inIntroTitle);
   setVal("inIntroSub", s.inIntroSub);
+  setVal("slIntroSec", s.slIntroSec ?? "3.0");
   setChk("chkOutro", s.chkOutro);
   setVal("inOutroTitle", s.inOutroTitle);
   setVal("inOutroSub", s.inOutroSub);
+  setVal("slOutroSec", s.slOutroSec ?? "3.0");
   setVal("inWmText", s.inWmText);
   setVal("slWmOpacity", s.slWmOpacity);
+  setVal("inOutputFilename", s.inOutputFilename);
   setVal("inServerUrl", s.inServerUrl);
   setVal("selEdgeVoice", s.selEdgeVoice);
   setVal("selEdgeRate", s.selEdgeRate);
@@ -2073,7 +2296,9 @@ document.addEventListener("keydown", (e) => {
 
 function updateEngineBadge() {
   const badge = $("engineBadge");
-  if (STATE.engineMode === "server") {
+  if (isNativeAndroidEdgeTtsAvailable()) {
+    badge.textContent = "تطبيق أندرويد • MP4 + Edge TTS مدمج";
+  } else if (STATE.engineMode === "server") {
     badge.textContent = "سيرفر FFmpeg + Edge TTS";
   } else if (BROWSER_CAPS?.canWebCodecsMp4) {
     badge.textContent = `MP4 حقيقي (H.264 + ${(BROWSER_CAPS.audioMuxCodec || "AAC").toUpperCase()})`;
@@ -2089,11 +2314,45 @@ async function boot() {
   initInspectorTabs();
 
   $("inQuestions").value = SAMPLES.model2;
+  if ($("inPronunciationRules")) {
+    $("inPronunciationRules").value = DEFAULT_PRONUNCIATION_RULES;
+  }
 
+  // Detect Native Android APK capabilities and surface direct Edge Neural TTS
+  const isNativeAndroid = isNativeAndroidEdgeTtsAvailable();
+  if (isNativeAndroid) {
+    if ($("edgeCardSubtitle")) {
+      $("edgeCardSubtitle").textContent = "شاكر / سلمى / حامد — مدمج ومجاني 100% على الهاتف";
+    }
+    if ($("edgeNativeHint")) {
+      $("edgeNativeHint").textContent = "✅ يعمل صوت Microsoft Edge Neural مباشرة من تطبيق الأندرويد مجاناً بالكامل بدون سيرفر أو API!";
+    }
+    if ($("edgeServerUrlField")) {
+      $("edgeServerUrlField").hidden = true;
+    }
+  }
+
+  let hadSaved = false;
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) applySettings(JSON.parse(saved));
+    if (saved) {
+      applySettings(JSON.parse(saved));
+      hadSaved = true;
+    }
   } catch (_) {}
+
+  // On first launch inside Android APK, default directly to free native Egyptian Edge TTS (+5%)!
+  if (!hadSaved && isNativeAndroid) {
+    setVoiceProvider("edge");
+    setGroupActive("chipsMusic", "none");
+    STATE.musicStyle = "none";
+    $("slMusicVol").value = "0";
+    $("valMusicVol").textContent = "0%";
+  }
+
+  SLIDER_MAP.forEach(([slId, valId, fmt]) => {
+    if ($(slId) && $(valId)) $(valId).textContent = fmt($(slId).value);
+  });
 
   syncMaxFitControlsUI();
   refreshParsed();
@@ -2104,10 +2363,20 @@ async function boot() {
     document.fonts.ready.then(() => scheduleCanvasRender());
   }
 
-  BROWSER_CAPS = await detectBrowserCapabilities(1280, 720);
+  BROWSER_CAPS = await detectBrowserCapabilities(1920, 1080);
   updateEngineBadge();
 
-  if (!location.hostname.endsWith(".github.io")) {
+  // Register Offline PWA Service Worker on web hosts (skip inside Android WebViewAssetLoader)
+  if (
+    "serviceWorker" in navigator &&
+    !isNativeAndroid &&
+    location.protocol.startsWith("http") &&
+    location.hostname !== "appassets.androidplatform.net"
+  ) {
+    navigator.serviceWorker.register("./sw.js").catch(() => {});
+  }
+
+  if (!isNativeAndroid && !location.hostname.endsWith(".github.io") && location.hostname !== "appassets.androidplatform.net") {
     try {
       const resp = await fetch("/api/health", { method: "GET" });
       if (resp.ok) {

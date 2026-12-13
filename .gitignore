@@ -6,5 +6,17 @@ uploads/
 outputs/
 *.mp4
 *.png
+!docs/icons/*.png
+!android-app/app/src/main/res/**/*.png
+*.apk
+*.aab
+*.jks
+*.keystore
 studio_settings.json
 .DS_Store
+android-app/local.properties
+android-app/.gradle/
+android-app/build/
+android-app/app/build/
+android-app/app/src/main/assets/studio/
+
