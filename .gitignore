@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+uploads/
+outputs/
+*.mp4
+*.png
+studio_settings.json
+.DS_Store

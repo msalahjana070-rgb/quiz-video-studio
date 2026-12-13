@@ -1,0 +1,13 @@
+services:
+  quiz-video-studio:
+    build: .
+    container_name: quiz-video-studio
+    restart: unless-stopped
+    ports:
+      - "7860:7860"
+    environment:
+      - PORT=7860
+      - MAX_CONCURRENT_JOBS=2
+      - MAX_QUESTIONS=150
+      - JOB_TTL_MINUTES=30
+    shm_size: "1gb"

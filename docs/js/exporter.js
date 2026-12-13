@@ -1,0 +1,810 @@
+// Timeline Engine + Real MP4 Exporter (WebCodecs H.264 + AAC + FastStart via bundled mp4-muxer)
+// Includes automatic MediaRecorder fallback and optional Playwright+FFmpeg Server API mode.
+
+import { Muxer, ArrayBufferTarget } from "../vendor/mp4-muxer.mjs";
+import { buildFullSoundtrack, SAMPLE_RATE } from "./audio.js";
+import {
+  SIZE_DIMS,
+  drawQuizFrame,
+  drawSplashFrame,
+  drawTransitionFrame
+} from "./renderer.js";
+
+export const FPS = 30;
+const TRANS_DUR = 0.30;
+
+/**
+ * Computes the complete deterministic timeline of scenes and SFX events.
+ * Shared between Live Animated Preview and MP4 Export.
+ */
+export function buildTimeline(cfg, questions) {
+  const segments = [];
+  const sfxEvents = [];
+  let curT = 0;
+
+  const qReadBase = Number(cfg.qReadSec ?? 3.0);
+  const optStepSec = Number(cfg.optStepSec ?? 0.40);
+  const timerSec = Math.max(0, parseInt(cfg.timerSec ?? 3, 10));
+  const ansHoldSec = Number(cfg.ansHoldSec ?? 1.5);
+  const expHoldBase = Number(cfg.expHoldSec ?? 5.5);
+  const autoTiming = !!cfg.autoTiming;
+  const answerMode = cfg.answerMode || "lift";
+  const transKind = cfg.transition || "fade";
+
+  let prevStaticDesc = null;
+
+  const pushSeg = (seg) => {
+    seg.start = curT;
+    seg.end = curT + seg.dur;
+    segments.push(seg);
+    curT = seg.end;
+  };
+
+  const pushTransition = (nextStaticDesc) => {
+    if (prevStaticDesc && transKind !== "none") {
+      pushSeg({
+        type: "transition",
+        dur: TRANS_DUR,
+        kind: transKind,
+        fromDesc: prevStaticDesc,
+        toDesc: nextStaticDesc
+      });
+    }
+  };
+
+  // 1. Optional Intro Splash
+  if (cfg.enableIntro) {
+    const introDur = Math.max(1.5, Number(cfg.introSec ?? 3.0));
+    const introDesc = { type: "splash", kind: "intro" };
+    sfxEvents.push([curT, "intro"]);
+    pushSeg({ ...introDesc, dur: introDur });
+    prevStaticDesc = introDesc;
+  }
+
+  // 2. Questions
+  const totalQ = questions.length;
+  for (let idx = 0; idx < totalQ; idx++) {
+    const q = questions[idx];
+    const hasExp = !!(q.expRaw && q.expRaw.trim());
+
+    const qRead = qReadBase + (autoTiming ? Math.min(2.5, Math.max(0, (q.questionRaw.length - 90) / 80.0)) : 0);
+    const expHold = expHoldBase + (autoTiming ? Math.min(4.0, Math.max(0, (q.expRaw.length - 120) / 65.0)) : 0);
+
+    const qIntroDesc = {
+      type: "quiz",
+      qIndex: idx,
+      q,
+      totalQ,
+      stage: "q_read",
+      visibleOpts: 0,
+      revealAnswer: false,
+      liftedStage: false,
+      showExp: false
+    };
+
+    pushTransition(qIntroDesc);
+    sfxEvents.push([curT, "q_in"]);
+    pushSeg({ ...qIntroDesc, dur: qRead });
+
+    // Staggered Options Reveal
+    for (let oc = 1; oc <= q.options.length; oc++) {
+      sfxEvents.push([curT, "opt_pop"]);
+      const animDur = 0.14;
+      const holdDur = Math.max(0.14, optStepSec - animDur);
+      pushSeg({
+        type: "quiz",
+        qIndex: idx,
+        q,
+        totalQ,
+        stage: "opt_anim",
+        visibleOpts: oc,
+        optAnimIdx: oc - 1,
+        revealAnswer: false,
+        liftedStage: false,
+        showExp: false,
+        dur: animDur
+      });
+      pushSeg({
+        type: "quiz",
+        qIndex: idx,
+        q,
+        totalQ,
+        stage: "opt_hold",
+        visibleOpts: oc,
+        revealAnswer: false,
+        liftedStage: false,
+        showExp: false,
+        dur: holdDur
+      });
+    }
+
+    // Countdown Timer
+    if (timerSec > 0) {
+      for (let secLeft = timerSec; secLeft >= 1; secLeft--) {
+        sfxEvents.push([curT, secLeft % 2 === 1 ? "tick" : "tock"]);
+        pushSeg({
+          type: "quiz",
+          qIndex: idx,
+          q,
+          totalQ,
+          stage: "timer",
+          visibleOpts: q.options.length,
+          timerSecTotal: timerSec,
+          timerNum: secLeft,
+          revealAnswer: false,
+          liftedStage: false,
+          showExp: false,
+          dur: 1.0
+        });
+      }
+    }
+
+    // Reveal Answer + Pop
+    sfxEvents.push([curT, "ding"]);
+    pushSeg({
+      type: "quiz",
+      qIndex: idx,
+      q,
+      totalQ,
+      stage: "ans_pop",
+      visibleOpts: q.options.length,
+      revealAnswer: true,
+      liftedStage: false,
+      showExp: false,
+      dur: 0.16
+    });
+    const ansHoldSeg = {
+      type: "quiz",
+      qIndex: idx,
+      q,
+      totalQ,
+      stage: "ans_hold",
+      visibleOpts: q.options.length,
+      revealAnswer: true,
+      liftedStage: false,
+      showExp: false,
+      dur: Math.max(0.3, ansHoldSec)
+    };
+    pushSeg(ansHoldSeg);
+    let lastStatic = ansHoldSeg;
+
+    // Lift Mode or Classic Explanation
+    if (answerMode === "lift") {
+      sfxEvents.push([curT, "lift"]);
+      pushSeg({
+        type: "quiz",
+        qIndex: idx,
+        q,
+        totalQ,
+        stage: "lift_anim",
+        visibleOpts: q.options.length,
+        revealAnswer: true,
+        liftedStage: true,
+        showExp: hasExp,
+        dur: 0.34
+      });
+      const liftHold = {
+        type: "quiz",
+        qIndex: idx,
+        q,
+        totalQ,
+        stage: "lift_hold",
+        visibleOpts: q.options.length,
+        revealAnswer: true,
+        liftedStage: true,
+        liftP: 1.0,
+        showExp: hasExp,
+        expAlpha: 1.0,
+        dur: hasExp ? expHold : 2.2
+      };
+      pushSeg(liftHold);
+      lastStatic = liftHold;
+    } else if (hasExp) {
+      pushSeg({
+        type: "quiz",
+        qIndex: idx,
+        q,
+        totalQ,
+        stage: "exp_anim",
+        visibleOpts: q.options.length,
+        revealAnswer: true,
+        liftedStage: false,
+        showExp: true,
+        dur: 0.22
+      });
+      const expHoldSeg = {
+        type: "quiz",
+        qIndex: idx,
+        q,
+        totalQ,
+        stage: "exp_hold",
+        visibleOpts: q.options.length,
+        revealAnswer: true,
+        liftedStage: false,
+        showExp: true,
+        expAlpha: 1.0,
+        dur: expHold
+      };
+      pushSeg(expHoldSeg);
+      lastStatic = expHoldSeg;
+    }
+
+    prevStaticDesc = lastStatic;
+  }
+
+  // 3. Optional Outro Splash
+  if (cfg.enableOutro) {
+    const outroDur = Math.max(1.5, Number(cfg.outroSec ?? 3.5));
+    const outroDesc = { type: "splash", kind: "outro" };
+    pushTransition(outroDesc);
+    sfxEvents.push([curT, "outro"]);
+    pushSeg({ ...outroDesc, dur: outroDur });
+  }
+
+  return { segments, sfxEvents, totalSec: curT };
+}
+
+function easeOutCubic(p) {
+  const t = Math.max(0, Math.min(1, p));
+  return 1 - Math.pow(1 - t, 3);
+}
+
+/**
+ * Renders any static/animated segment descriptor onto a target 2D context.
+ */
+function renderDescriptor(ctx, desc, localP, tSec, width, height, cfg, assets) {
+  if (desc.type === "splash") {
+    drawSplashFrame(ctx, { width, height, cfg, assets, kind: desc.kind, phase: tSec });
+    return;
+  }
+
+  const state = {
+    phase: tSec,
+    visibleOpts: desc.visibleOpts,
+    revealAnswer: desc.revealAnswer,
+    liftedStage: desc.liftedStage,
+    showExp: desc.showExp,
+    timerNum: 0,
+    timerFrac: 1,
+    optAnimIdx: -1,
+    optAnimP: 1,
+    popScale: 1,
+    liftP: desc.liftP ?? 1,
+    expAlpha: desc.expAlpha ?? 1
+  };
+
+  if (desc.stage === "opt_anim") {
+    state.optAnimIdx = desc.optAnimIdx;
+    state.optAnimP = easeOutCubic(localP);
+  } else if (desc.stage === "timer") {
+    state.timerNum = desc.timerNum;
+    const rem = Math.max(0, desc.timerNum - localP);
+    state.timerFrac = rem / Math.max(1, desc.timerSecTotal);
+  } else if (desc.stage === "ans_pop") {
+    state.popScale = 1.0 + 0.036 * Math.sin(localP * Math.PI);
+  } else if (desc.stage === "lift_anim") {
+    const e = easeOutCubic(localP);
+    state.liftP = e;
+    state.expAlpha = Math.max(0, Math.min(1, (localP - 0.15) / 0.85));
+    state.showExp = desc.showExp && state.expAlpha > 0.01;
+  } else if (desc.stage === "exp_anim") {
+    state.expAlpha = easeOutCubic(localP);
+  }
+
+  drawQuizFrame(ctx, {
+    width,
+    height,
+    cfg,
+    q: desc.q,
+    qIndex: desc.qIndex,
+    totalQ: desc.totalQ,
+    assets,
+    state
+  });
+}
+
+/**
+ * Evaluates and renders timeline at time `tSec` onto `ctx`.
+ * Uses optional scratch canvases `transA` and `transB` for transitions.
+ */
+export function renderTimelineAt(ctx, timeline, tSec, { width, height, cfg, assets, transA, transB }) {
+  const segs = timeline.segments;
+  if (!segs.length) return null;
+
+  let seg = segs[segs.length - 1];
+  for (let i = 0; i < segs.length; i++) {
+    if (tSec < segs[i].end || i === segs.length - 1) {
+      seg = segs[i];
+      break;
+    }
+  }
+
+  const localP = seg.dur > 0 ? Math.max(0, Math.min(1, (tSec - seg.start) / seg.dur)) : 1;
+
+  if (seg.type === "transition") {
+    const ctxA = transA.getContext("2d");
+    const ctxB = transB.getContext("2d");
+    renderDescriptor(ctxA, seg.fromDesc, 1.0, seg.start, width, height, cfg, assets);
+    renderDescriptor(ctxB, seg.toDesc, 0.0, seg.end, width, height, cfg, assets);
+    drawTransitionFrame(ctx, transA, transB, seg.kind, localP);
+    return { seg, isStatic: false };
+  }
+
+  renderDescriptor(ctx, seg, localP, tSec, width, height, cfg, assets);
+  const isStaticStage = ["q_read", "opt_hold", "ans_hold", "lift_hold", "exp_hold"].includes(seg.stage) || seg.type === "splash";
+  const hasDriftingBg = cfg.pattern && cfg.pattern !== "none";
+  return { seg, isStatic: isStaticStage && !hasDriftingBg };
+}
+
+/**
+ * Probes browser WebCodecs + MediaRecorder support for MP4 encoding.
+ */
+export async function detectBrowserCapabilities(width = 1280, height = 720) {
+  const result = {
+    canWebCodecsMp4: false,
+    videoCodec: null,
+    audioCodec: null,
+    audioMuxCodec: null,
+    canMediaRecorderMp4: false,
+    canMediaRecorderWebm: false
+  };
+
+  if (typeof VideoEncoder !== "undefined" && typeof VideoFrame !== "undefined") {
+    const vCandidates = [
+      "avc1.4d002a", // Main L4.2 (supports up to 1080p60)
+      "avc1.64002a", // High L4.2
+      "avc1.42002a", // Baseline L4.2
+      "avc1.4d001f", // Main L3.1 (720p)
+      "avc1.42E01E"  // Constrained Baseline
+    ];
+    for (const codec of vCandidates) {
+      try {
+        const sup = await VideoEncoder.isConfigSupported({
+          codec,
+          width,
+          height,
+          bitrate: 4_000_000,
+          framerate: FPS,
+          avc: { format: "avc" }
+        });
+        if (sup && sup.supported) {
+          result.videoCodec = codec;
+          break;
+        }
+      } catch (_) {}
+    }
+
+    if (result.videoCodec && typeof AudioEncoder !== "undefined" && typeof AudioData !== "undefined") {
+      // Prefer AAC-LC for 100% WhatsApp & YouTube compatibility
+      try {
+        const aacSup = await AudioEncoder.isConfigSupported({
+          codec: "mp4a.40.2",
+          sampleRate: SAMPLE_RATE,
+          numberOfChannels: 2,
+          bitrate: 128_000
+        });
+        if (aacSup && aacSup.supported) {
+          result.audioCodec = "mp4a.40.2";
+          result.audioMuxCodec = "aac";
+        }
+      } catch (_) {}
+
+      // Fallback to Opus in MP4 if browser lacks AAC encoder (e.g. open-source Linux Chromium)
+      if (!result.audioCodec) {
+        try {
+          const opusSup = await AudioEncoder.isConfigSupported({
+            codec: "opus",
+            sampleRate: 48000,
+            numberOfChannels: 2,
+            bitrate: 128_000
+          });
+          if (opusSup && opusSup.supported) {
+            result.audioCodec = "opus";
+            result.audioMuxCodec = "opus";
+          }
+        } catch (_) {}
+      }
+    }
+
+    result.canWebCodecsMp4 = !!result.videoCodec;
+  }
+
+  if (typeof MediaRecorder !== "undefined") {
+    result.canMediaRecorderMp4 =
+      MediaRecorder.isTypeSupported("video/mp4;codecs=avc1.42E01E,mp4a.40.2") ||
+      MediaRecorder.isTypeSupported("video/mp4");
+    result.canMediaRecorderWebm =
+      MediaRecorder.isTypeSupported("video/webm;codecs=vp9,opus") ||
+      MediaRecorder.isTypeSupported("video/webm;codecs=vp8,opus") ||
+      MediaRecorder.isTypeSupported("video/webm");
+  }
+
+  return result;
+}
+
+function resampleMono(input, fromRate, toRate) {
+  if (fromRate === toRate) return input;
+  const ratio = fromRate / toRate;
+  const outLen = Math.ceil(input.length / ratio);
+  const out = new Float32Array(outLen);
+  for (let i = 0; i < outLen; i++) {
+    const srcIdx = i * ratio;
+    const i0 = Math.floor(srcIdx);
+    const i1 = Math.min(input.length - 1, i0 + 1);
+    const frac = srcIdx - i0;
+    out[i] = input[i0] * (1 - frac) + input[i1] * frac;
+  }
+  return out;
+}
+
+/**
+ * Exports a genuine H.264 + AAC (or Opus) FastStart MP4 completely inside the browser!
+ */
+export async function exportVideoInBrowser({
+  cfg,
+  questions,
+  assets,
+  customMusicPcm = null,
+  onProgress,
+  signal
+}) {
+  const [width, height] = SIZE_DIMS[cfg.sizeKey] || [1280, 720];
+  if (document.fonts && document.fonts.ready) {
+    await document.fonts.ready;
+  }
+
+  const caps = await detectBrowserCapabilities(width, height);
+  const timeline = buildTimeline(cfg, questions);
+  const totalSec = Math.max(0.5, timeline.totalSec);
+  const qf = questions[0]?.num ?? 1;
+  const ql = questions[questions.length - 1]?.num ?? questions.length;
+
+  if (!caps.canWebCodecsMp4) {
+    if (caps.canMediaRecorderMp4 || caps.canMediaRecorderWebm) {
+      return exportViaMediaRecorder({
+        cfg, questions, assets, customMusicPcm, timeline, totalSec, width, height, qf, ql, caps, onProgress, signal
+      });
+    }
+    throw new Error("المتصفح الحالي لا يدعم تصدير الفيديو المباشر. جرب Chrome أو Edge أو Safari الحديث.");
+  }
+
+  onProgress?.(4, "جاري تجهيز محرك MP4 السريع (H.264 + FastStart)...");
+
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d", { alpha: false });
+
+  const transA = document.createElement("canvas");
+  transA.width = width;
+  transA.height = height;
+  const transB = document.createElement("canvas");
+  transB.width = width;
+  transB.height = height;
+
+  const hasAudio = !!caps.audioCodec && (cfg.musicVol > 0.005 || cfg.sfxVol > 0.005);
+  const audioSampleRate = caps.audioMuxCodec === "opus" ? 48000 : SAMPLE_RATE;
+
+  const muxerOptions = {
+    target: new ArrayBufferTarget(),
+    video: {
+      codec: "avc",
+      width,
+      height,
+      frameRate: FPS
+    },
+    fastStart: "in-memory",
+    firstTimestampBehavior: "offset"
+  };
+
+  if (hasAudio) {
+    muxerOptions.audio = {
+      codec: caps.audioMuxCodec,
+      numberOfChannels: 2,
+      sampleRate: audioSampleRate
+    };
+  }
+
+  const muxer = new Muxer(muxerOptions);
+
+  let encoderErr = null;
+  const videoEncoder = new VideoEncoder({
+    output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
+    error: (e) => { encoderErr = e; }
+  });
+
+  const bitrate = width * height >= 1920 * 1080 ? 5_500_000 : 3_200_000;
+  videoEncoder.configure({
+    codec: caps.videoCodec,
+    width,
+    height,
+    bitrate,
+    framerate: FPS,
+    avc: { format: "avc" },
+    latencyMode: "quality"
+  });
+
+  // 1. Render & encode video frames
+  const totalFrames = Math.ceil(totalSec * FPS);
+  const frameDurUs = Math.round(1_000_000 / FPS);
+  let lastStaticSeg = null;
+
+  for (let f = 0; f < totalFrames; f++) {
+    if (signal?.aborted) {
+      try { videoEncoder.close(); } catch (_) {}
+      throw new DOMException("تم إلغاء التصدير", "AbortError");
+    }
+    if (encoderErr) throw encoderErr;
+
+    const tSec = f / FPS;
+
+    // Fast path: skip canvas redraw when holding on an identical static segment
+    let needRedraw = true;
+    if (lastStaticSeg && tSec >= lastStaticSeg.start && tSec < lastStaticSeg.end) {
+      needRedraw = false;
+    }
+
+    if (needRedraw) {
+      const info = renderTimelineAt(ctx, timeline, tSec, {
+        width, height, cfg, assets, transA, transB
+      });
+      lastStaticSeg = info?.isStatic ? info.seg : null;
+    }
+
+    const timestampUs = Math.round((f * 1_000_000) / FPS);
+    const vFrame = new VideoFrame(canvas, {
+      timestamp: timestampUs,
+      duration: frameDurUs
+    });
+
+    const isKeyFrame = f % (FPS * 2) === 0;
+    videoEncoder.encode(vFrame, { keyFrame: isKeyFrame });
+    vFrame.close();
+
+    // Backpressure & UI responsiveness
+    if (videoEncoder.encodeQueueSize > 8) {
+      await new Promise((r) => setTimeout(r, 8));
+    } else if (f % 15 === 0) {
+      const pct = Math.min(82, Math.round(6 + (f / totalFrames) * 76));
+      const curQNum = lastStaticSeg?.q?.num;
+      const label = curQNum
+        ? `جاري تصدير الإطارات — سؤال ${curQNum} (${Math.round((f / totalFrames) * 100)}%)`
+        : `جاري تصدير الفيديو (${Math.round((f / totalFrames) * 100)}%)...`;
+      onProgress?.(pct, label);
+      await new Promise((r) => setTimeout(r, 0));
+    }
+  }
+
+  onProgress?.(85, "جاري إنهاء ترميز الفيديو (H.264)...");
+  await videoEncoder.flush();
+  videoEncoder.close();
+  if (encoderErr) throw encoderErr;
+
+  // 2. Synthesize & encode audio soundtrack
+  if (hasAudio) {
+    onProgress?.(90, "جاري توليد ودمج الموسيقى والمؤثرات الصوتية...");
+    await new Promise((r) => setTimeout(r, 0));
+
+    let pcmMono = buildFullSoundtrack({
+      totalSec,
+      sfxEvents: timeline.sfxEvents,
+      musicVol: Number(cfg.musicVol ?? 0.35),
+      sfxVol: Number(cfg.sfxVol ?? 0.65),
+      musicStyle: cfg.musicStyle || "calm_piano",
+      customMusicPcm
+    });
+
+    if (audioSampleRate !== SAMPLE_RATE) {
+      pcmMono = resampleMono(pcmMono, SAMPLE_RATE, audioSampleRate);
+    }
+
+    let audioErr = null;
+    const audioEncoder = new AudioEncoder({
+      output: (chunk, meta) => muxer.addAudioChunk(chunk, meta),
+      error: (e) => { audioErr = e; }
+    });
+
+    audioEncoder.configure({
+      codec: caps.audioCodec,
+      sampleRate: audioSampleRate,
+      numberOfChannels: 2,
+      bitrate: 128_000
+    });
+
+    const chunkFrames = 2048;
+    const totalSamples = Math.min(pcmMono.length, Math.ceil(totalSec * audioSampleRate));
+
+    for (let offset = 0; offset < totalSamples; offset += chunkFrames) {
+      if (signal?.aborted) {
+        try { audioEncoder.close(); } catch (_) {}
+        throw new DOMException("تم إلغاء التصدير", "AbortError");
+      }
+      if (audioErr) throw audioErr;
+
+      const count = Math.min(chunkFrames, totalSamples - offset);
+      const planar = new Float32Array(count * 2);
+      const slice = pcmMono.subarray(offset, offset + count);
+      planar.set(slice, 0);
+      planar.set(slice, count);
+
+      const audioData = new AudioData({
+        format: "f32-planar",
+        sampleRate: audioSampleRate,
+        numberOfChannels: 2,
+        numberOfFrames: count,
+        timestamp: Math.round((offset * 1_000_000) / audioSampleRate),
+        data: planar
+      });
+
+      audioEncoder.encode(audioData);
+      audioData.close();
+
+      if (audioEncoder.encodeQueueSize > 16) {
+        await new Promise((r) => setTimeout(r, 4));
+      }
+    }
+
+    await audioEncoder.flush();
+    audioEncoder.close();
+    if (audioErr) throw audioErr;
+  }
+
+  onProgress?.(98, "جاري تغليف ملف MP4 القياسي (FastStart)...");
+  muxer.finalize();
+
+  const { buffer } = muxer.target;
+  const blob = new Blob([buffer], { type: "video/mp4" });
+  const sizeMb = (blob.size / (1024 * 1024)).toFixed(2);
+  const codecsLabel = hasAudio
+    ? `H.264 + ${caps.audioMuxCodec.toUpperCase()} + FastStart`
+    : "H.264 + FastStart";
+
+  onProgress?.(100, "تم التصدير بنجاح!");
+  return {
+    blob,
+    mimeType: "video/mp4",
+    filename: `quiz_q${qf}_to_${ql}.mp4`,
+    durationSec: totalSec,
+    sizeMb,
+    codecsLabel,
+    width,
+    height
+  };
+}
+
+/**
+ * Fallback real-time exporter using MediaRecorder (for browsers lacking WebCodecs).
+ */
+async function exportViaMediaRecorder({
+  cfg, assets, customMusicPcm, timeline, totalSec, width, height, qf, ql, caps, onProgress, signal
+}) {
+  onProgress?.(5, "جاري التصدير عبر مسجّل المتصفح الاحتياطي...");
+
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d", { alpha: false });
+  const transA = document.createElement("canvas");
+  transA.width = width; transA.height = height;
+  const transB = document.createElement("canvas");
+  transB.width = width; transB.height = height;
+
+  const stream = canvas.captureStream(FPS);
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  let audioCtx = null;
+
+  if (AudioCtx && (cfg.musicVol > 0.005 || cfg.sfxVol > 0.005)) {
+    audioCtx = new AudioCtx({ sampleRate: SAMPLE_RATE });
+    const pcm = buildFullSoundtrack({
+      totalSec,
+      sfxEvents: timeline.sfxEvents,
+      musicVol: Number(cfg.musicVol ?? 0.35),
+      sfxVol: Number(cfg.sfxVol ?? 0.65),
+      musicStyle: cfg.musicStyle || "calm_piano",
+      customMusicPcm
+    });
+    const dest = audioCtx.createMediaStreamDestination();
+    const buf = audioCtx.createBuffer(2, pcm.length, SAMPLE_RATE);
+    buf.getChannelData(0).set(pcm);
+    buf.getChannelData(1).set(pcm);
+    const src = audioCtx.createBufferSource();
+    src.buffer = buf;
+    src.connect(dest);
+    dest.stream.getAudioTracks().forEach((tr) => stream.addTrack(tr));
+    src.start();
+  }
+
+  const mimeType = caps.canMediaRecorderMp4
+    ? (MediaRecorder.isTypeSupported("video/mp4;codecs=avc1.42E01E,mp4a.40.2")
+      ? "video/mp4;codecs=avc1.42E01E,mp4a.40.2"
+      : "video/mp4")
+    : (MediaRecorder.isTypeSupported("video/webm;codecs=vp9,opus")
+      ? "video/webm;codecs=vp9,opus"
+      : "video/webm");
+
+  const ext = mimeType.includes("mp4") ? "mp4" : "webm";
+  const chunks = [];
+  const rec = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 3_500_000 });
+  rec.ondataavailable = (e) => { if (e.data && e.data.size > 0) chunks.push(e.data); };
+
+  const donePromise = new Promise((resolve, reject) => {
+    rec.onstop = () => resolve();
+    rec.onerror = (e) => reject(e.error || new Error("MediaRecorder error"));
+  });
+
+  rec.start(250);
+  const t0 = performance.now();
+
+  while (true) {
+    if (signal?.aborted) {
+      rec.stop();
+      if (audioCtx) audioCtx.close().catch(() => {});
+      throw new DOMException("تم إلغاء التصدير", "AbortError");
+    }
+    const elapsed = (performance.now() - t0) / 1000;
+    renderTimelineAt(ctx, timeline, Math.min(elapsed, totalSec), {
+      width, height, cfg, assets, transA, transB
+    });
+    const pct = Math.min(96, Math.round((elapsed / totalSec) * 96));
+    onProgress?.(pct, `جاري تسجيل الفيديو (${pct}%)...`);
+    if (elapsed >= totalSec) break;
+    await new Promise((r) => requestAnimationFrame(r));
+  }
+
+  rec.stop();
+  await donePromise;
+  if (audioCtx) await audioCtx.close().catch(() => {});
+
+  const blob = new Blob(chunks, { type: mimeType });
+  return {
+    blob,
+    mimeType,
+    filename: `quiz_q${qf}_to_${ql}.${ext}`,
+    durationSec: totalSec,
+    sizeMb: (blob.size / (1024 * 1024)).toFixed(2),
+    codecsLabel: ext === "mp4" ? "MP4 (MediaRecorder)" : "WebM (MediaRecorder)",
+    width,
+    height
+  };
+}
+
+/**
+ * Optional Server-Side Export via Docker Playwright + FFmpeg FastAPI backend.
+ */
+export async function exportVideoViaServer({
+  serverBaseUrl,
+  formData,
+  onProgress,
+  signal
+}) {
+  const base = (serverBaseUrl || "").replace(/\/+$/, "");
+  onProgress?.(5, "جاري إرسال الأسئلة إلى محرك السيرفر (Playwright + FFmpeg)...");
+
+  const res = await fetch(`${base}/api/export`, {
+    method: "POST",
+    body: formData,
+    signal
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.detail || "فشل بدء التصدير على السيرفر");
+  const jobId = data.job_id;
+
+  while (true) {
+    if (signal?.aborted) throw new DOMException("تم إلغاء التصدير", "AbortError");
+    await new Promise((r) => setTimeout(r, 1000));
+    const jr = await fetch(`${base}/api/job/${jobId}`, { signal });
+    const j = await jr.json();
+    onProgress?.(Math.max(8, j.progress || 10), j.message || "جاري المعالجة على السيرفر...");
+    if (j.status === "done") {
+      return {
+        streamUrl: `${base}${j.stream_url}`,
+        downloadUrl: `${base}${j.download_url}`,
+        filename: j.filename,
+        metaHtml: j.meta_html
+      };
+    }
+    if (j.status === "error") {
+      throw new Error(j.error || "حدث خطأ أثناء المعالجة على السيرفر");
+    }
+  }
+}
