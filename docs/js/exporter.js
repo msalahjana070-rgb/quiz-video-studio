@@ -17,9 +17,10 @@ const TRANS_DUR = 0.30;
  * Computes the complete deterministic timeline of scenes and SFX events.
  * Shared between Live Animated Preview and MP4 Export.
  */
-export function buildTimeline(cfg, questions) {
+export function buildTimeline(cfg, questions, voiceTracksMap = null) {
   const segments = [];
   const sfxEvents = [];
+  const voiceEvents = [];
   let curT = 0;
 
   const qReadBase = Number(cfg.qReadSec ?? 3.0);
@@ -66,9 +67,17 @@ export function buildTimeline(cfg, questions) {
   for (let idx = 0; idx < totalQ; idx++) {
     const q = questions[idx];
     const hasExp = !!(q.expRaw && q.expRaw.trim());
+    const vTrack = voiceTracksMap?.get(q.num) || null;
 
-    const qRead = qReadBase + (autoTiming ? Math.min(2.5, Math.max(0, (q.questionRaw.length - 90) / 80.0)) : 0);
-    const expHold = expHoldBase + (autoTiming ? Math.min(4.0, Math.max(0, (q.expRaw.length - 120) / 65.0)) : 0);
+    let qRead = qReadBase + (autoTiming ? Math.min(2.5, Math.max(0, (q.questionRaw.length - 90) / 80.0)) : 0);
+    if (vTrack?.q?.duration) {
+      qRead = Math.max(qRead, vTrack.q.duration + 0.45);
+    }
+
+    let expHold = expHoldBase + (autoTiming ? Math.min(4.0, Math.max(0, (q.expRaw.length - 120) / 65.0)) : 0);
+    if (vTrack?.exp?.duration) {
+      expHold = Math.max(expHold, vTrack.exp.duration + 0.65);
+    }
 
     const qIntroDesc = {
       type: "quiz",
@@ -84,13 +93,23 @@ export function buildTimeline(cfg, questions) {
 
     pushTransition(qIntroDesc);
     sfxEvents.push([curT, "q_in"]);
+    if (vTrack?.q?.pcm) {
+      voiceEvents.push([curT + 0.15, vTrack.q.pcm]);
+    }
     pushSeg({ ...qIntroDesc, dur: qRead });
 
-    // Staggered Options Reveal
+    // Staggered Options Reveal (auto-stretched if options voiceover is present)
+    const optsStartT = curT;
+    let effOptStep = optStepSec;
+    if (vTrack?.opts?.duration && q.options.length > 0) {
+      effOptStep = Math.max(optStepSec, (vTrack.opts.duration + 0.35) / q.options.length);
+      voiceEvents.push([optsStartT + 0.08, vTrack.opts.pcm]);
+    }
+
     for (let oc = 1; oc <= q.options.length; oc++) {
       sfxEvents.push([curT, "opt_pop"]);
       const animDur = 0.14;
-      const holdDur = Math.max(0.14, optStepSec - animDur);
+      const holdDur = Math.max(0.14, effOptStep - animDur);
       pushSeg({
         type: "quiz",
         qIndex: idx,
@@ -171,6 +190,9 @@ export function buildTimeline(cfg, questions) {
     // Lift Mode or Classic Explanation
     if (answerMode === "lift") {
       sfxEvents.push([curT, "lift"]);
+      if (vTrack?.exp?.pcm) {
+        voiceEvents.push([curT + 0.20, vTrack.exp.pcm]);
+      }
       pushSeg({
         type: "quiz",
         qIndex: idx,
@@ -195,11 +217,14 @@ export function buildTimeline(cfg, questions) {
         liftP: 1.0,
         showExp: hasExp,
         expAlpha: 1.0,
-        dur: hasExp ? expHold : 2.2
+        dur: hasExp || vTrack?.exp ? expHold : 2.2
       };
       pushSeg(liftHold);
       lastStatic = liftHold;
-    } else if (hasExp) {
+    } else if (hasExp || vTrack?.exp) {
+      if (vTrack?.exp?.pcm) {
+        voiceEvents.push([curT + 0.15, vTrack.exp.pcm]);
+      }
       pushSeg({
         type: "quiz",
         qIndex: idx,
@@ -209,7 +234,7 @@ export function buildTimeline(cfg, questions) {
         visibleOpts: q.options.length,
         revealAnswer: true,
         liftedStage: false,
-        showExp: true,
+        showExp: hasExp,
         dur: 0.22
       });
       const expHoldSeg = {
@@ -221,7 +246,7 @@ export function buildTimeline(cfg, questions) {
         visibleOpts: q.options.length,
         revealAnswer: true,
         liftedStage: false,
-        showExp: true,
+        showExp: hasExp,
         expAlpha: 1.0,
         dur: expHold
       };
@@ -241,7 +266,7 @@ export function buildTimeline(cfg, questions) {
     pushSeg({ ...outroDesc, dur: outroDur });
   }
 
-  return { segments, sfxEvents, totalSec: curT };
+  return { segments, sfxEvents, voiceEvents, totalSec: curT };
 }
 
 function easeOutCubic(p) {
@@ -445,6 +470,7 @@ export async function exportVideoInBrowser({
   questions,
   assets,
   customMusicPcm = null,
+  voiceTracksMap = null,
   onProgress,
   signal
 }) {
@@ -454,7 +480,7 @@ export async function exportVideoInBrowser({
   }
 
   const caps = await detectBrowserCapabilities(width, height);
-  const timeline = buildTimeline(cfg, questions);
+  const timeline = buildTimeline(cfg, questions, voiceTracksMap);
   const totalSec = Math.max(0.5, timeline.totalSec);
   const qf = questions[0]?.num ?? 1;
   const ql = questions[questions.length - 1]?.num ?? questions.length;
@@ -468,7 +494,8 @@ export async function exportVideoInBrowser({
     throw new Error("المتصفح الحالي لا يدعم تصدير الفيديو المباشر. جرب Chrome أو Edge أو Safari الحديث.");
   }
 
-  onProgress?.(4, "جاري تجهيز محرك MP4 السريع (H.264 + FastStart)...");
+  const basePct = voiceTracksMap && voiceTracksMap.size > 0 ? 28 : 5;
+  onProgress?.(basePct, "جاري تجهيز محرك MP4 السريع (H.264 + FastStart)...");
 
   const canvas = document.createElement("canvas");
   canvas.width = width;
@@ -482,7 +509,8 @@ export async function exportVideoInBrowser({
   transB.width = width;
   transB.height = height;
 
-  const hasAudio = !!caps.audioCodec && (cfg.musicVol > 0.005 || cfg.sfxVol > 0.005);
+  const hasVoice = (timeline.voiceEvents?.length || 0) > 0;
+  const hasAudio = !!caps.audioCodec && (cfg.musicVol > 0.005 || cfg.sfxVol > 0.005 || hasVoice);
   const audioSampleRate = caps.audioMuxCodec === "opus" ? 48000 : SAMPLE_RATE;
 
   const muxerOptions = {
@@ -565,7 +593,7 @@ export async function exportVideoInBrowser({
     if (videoEncoder.encodeQueueSize > 8) {
       await new Promise((r) => setTimeout(r, 8));
     } else if (f % 15 === 0) {
-      const pct = Math.min(82, Math.round(6 + (f / totalFrames) * 76));
+      const pct = Math.min(84, Math.round(basePct + (f / totalFrames) * (84 - basePct)));
       const curQNum = lastStaticSeg?.q?.num;
       const label = curQNum
         ? `جاري تصدير الإطارات — سؤال ${curQNum} (${Math.round((f / totalFrames) * 100)}%)`
@@ -575,21 +603,24 @@ export async function exportVideoInBrowser({
     }
   }
 
-  onProgress?.(85, "جاري إنهاء ترميز الفيديو (H.264)...");
+  onProgress?.(86, "جاري إنهاء ترميز الفيديو (H.264)...");
   await videoEncoder.flush();
   videoEncoder.close();
   if (encoderErr) throw encoderErr;
 
-  // 2. Synthesize & encode audio soundtrack
+  // 2. Synthesize & encode audio soundtrack (music + SFX + voiceover + auto-ducking)
   if (hasAudio) {
-    onProgress?.(90, "جاري توليد ودمج الموسيقى والمؤثرات الصوتية...");
+    onProgress?.(90, hasVoice ? "جاري دمج التعليق الصوتي والموسيقى (Auto-Ducking)..." : "جاري توليد ودمج الموسيقى والمؤثرات الصوتية...");
     await new Promise((r) => setTimeout(r, 0));
 
     let pcmMono = buildFullSoundtrack({
       totalSec,
       sfxEvents: timeline.sfxEvents,
+      voiceEvents: timeline.voiceEvents,
       musicVol: Number(cfg.musicVol ?? 0.35),
       sfxVol: Number(cfg.sfxVol ?? 0.65),
+      voiceVol: Number(cfg.voiceVol ?? 1.0),
+      autoDucking: cfg.autoDucking !== false,
       musicStyle: cfg.musicStyle || "calm_piano",
       customMusicPcm
     });
@@ -692,14 +723,18 @@ async function exportViaMediaRecorder({
   const stream = canvas.captureStream(FPS);
   const AudioCtx = window.AudioContext || window.webkitAudioContext;
   let audioCtx = null;
+  const hasVoice = (timeline.voiceEvents?.length || 0) > 0;
 
-  if (AudioCtx && (cfg.musicVol > 0.005 || cfg.sfxVol > 0.005)) {
+  if (AudioCtx && (cfg.musicVol > 0.005 || cfg.sfxVol > 0.005 || hasVoice)) {
     audioCtx = new AudioCtx({ sampleRate: SAMPLE_RATE });
     const pcm = buildFullSoundtrack({
       totalSec,
       sfxEvents: timeline.sfxEvents,
+      voiceEvents: timeline.voiceEvents,
       musicVol: Number(cfg.musicVol ?? 0.35),
       sfxVol: Number(cfg.sfxVol ?? 0.65),
+      voiceVol: Number(cfg.voiceVol ?? 1.0),
+      autoDucking: cfg.autoDucking !== false,
       musicStyle: cfg.musicStyle || "calm_piano",
       customMusicPcm
     });

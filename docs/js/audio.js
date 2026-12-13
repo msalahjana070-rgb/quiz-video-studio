@@ -227,18 +227,53 @@ export async function decodeCustomMusicFile(file) {
 }
 
 /**
- * Builds the full mixed mono Float32Array soundtrack (ready for stereo AudioData / WAV / AudioBuffer)
+ * Builds the full mixed mono Float32Array soundtrack (music + SFX + voiceover with smooth auto-ducking)
  */
 export function buildFullSoundtrack({
   totalSec,
   sfxEvents = [],
+  voiceEvents = [],
   musicVol = 0.35,
   sfxVol = 0.65,
+  voiceVol = 1.0,
+  autoDucking = true,
   musicStyle = "calm_piano",
   customMusicPcm = null
 }) {
   const nSamples = Math.ceil((totalSec + 0.15) * SAMPLE_RATE);
   const mix = new Float32Array(nSamples);
+
+  // Build smooth auto-ducking envelope for background music whenever narrator speaks
+  let duckEnv = null;
+  if (autoDucking && voiceEvents && voiceEvents.length > 0 && voiceVol > 0.01) {
+    duckEnv = new Float32Array(nSamples);
+    duckEnv.fill(1.0);
+    const rampDown = Math.floor(0.18 * SAMPLE_RATE);
+    const rampUp = Math.floor(0.32 * SAMPLE_RATE);
+    const duckFloor = 0.22;
+
+    for (const [tSec, pcm] of voiceEvents) {
+      if (!pcm || !pcm.length) continue;
+      const start = Math.max(0, Math.round(tSec * SAMPLE_RATE));
+      const end = Math.min(nSamples, start + pcm.length);
+
+      const preStart = Math.max(0, start - rampDown);
+      for (let i = preStart; i < start; i++) {
+        const p = (i - preStart) / Math.max(1, start - preStart);
+        const g = 1.0 - (1.0 - duckFloor) * p;
+        if (g < duckEnv[i]) duckEnv[i] = g;
+      }
+      for (let i = start; i < end; i++) {
+        duckEnv[i] = duckFloor;
+      }
+      const postEnd = Math.min(nSamples, end + rampUp);
+      for (let i = end; i < postEnd; i++) {
+        const p = (i - end) / Math.max(1, postEnd - end);
+        const g = duckFloor + (1.0 - duckFloor) * p;
+        if (g < duckEnv[i]) duckEnv[i] = g;
+      }
+    }
+  }
 
   if (musicVol > 0.005 && musicStyle !== "none") {
     if (customMusicPcm && customMusicPcm.length > 0) {
@@ -250,6 +285,7 @@ export function buildFullSoundtrack({
         let env = 1.0;
         if (i < fi) env *= i / fi;
         if (i >= nSamples - fo) env *= (nSamples - i) / fo;
+        if (duckEnv) env *= duckEnv[i];
         mix[i] += customMusicPcm[i % srcLen] * gain * env;
       }
     } else {
@@ -257,7 +293,8 @@ export function buildFullSoundtrack({
       const gain = musicVol * 0.78;
       const take = Math.min(nSamples, music.length);
       for (let i = 0; i < take; i++) {
-        mix[i] += music[i] * gain;
+        const d = duckEnv ? duckEnv[i] : 1.0;
+        mix[i] += music[i] * gain * d;
       }
     }
   }
@@ -270,6 +307,20 @@ export function buildFullSoundtrack({
         const end = Math.min(nSamples, pos + arr.length);
         for (let i = pos; i < end; i++) {
           mix[i] += arr[i - pos] * sfxVol;
+        }
+      }
+    }
+  }
+
+  if (voiceEvents && voiceEvents.length > 0 && voiceVol > 0.005) {
+    const vGain = voiceVol * 0.96;
+    for (const [tSec, pcm] of voiceEvents) {
+      if (!pcm || !pcm.length) continue;
+      const pos = Math.round(tSec * SAMPLE_RATE);
+      if (pos >= 0 && pos < nSamples) {
+        const end = Math.min(nSamples, pos + pcm.length);
+        for (let i = pos; i < end; i++) {
+          mix[i] += pcm[i - pos] * vGain;
         }
       }
     }

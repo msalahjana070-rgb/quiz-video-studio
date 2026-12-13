@@ -5,6 +5,7 @@ import json
 import time
 import uuid
 import shutil
+import hashlib
 import threading
 import subprocess
 from pathlib import Path
@@ -12,8 +13,9 @@ from typing import List, Optional
 
 from fastapi import FastAPI, Form, File, UploadFile, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 
 import ultra_silent_engine
 
@@ -23,8 +25,10 @@ STATIC_DIR = ROOT_DIR / "docs"
 DATA_DIR = Path(os.getenv("STUDIO_DATA_DIR", "/tmp/quiz_studio_data"))
 UP_DIR = DATA_DIR / "uploads"
 OUT_DIR = DATA_DIR / "outputs"
+TTS_CACHE_DIR = DATA_DIR / "tts_cache"
 UP_DIR.mkdir(parents=True, exist_ok=True)
 OUT_DIR.mkdir(parents=True, exist_ok=True)
+TTS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
 MAX_CONCURRENT_JOBS = max(1, int(os.getenv("MAX_CONCURRENT_JOBS", "2")))
 MAX_QUESTIONS = max(1, int(os.getenv("MAX_QUESTIONS", "150")))
@@ -144,6 +148,12 @@ def build_engine_cfg(
         "music_style": payload.get("music_style", "calm_piano"),
         "music_vol": float(payload.get("music_vol", 0.35)),
         "sfx_vol": float(payload.get("sfx_vol", 0.65)),
+        "voice_provider": payload.get("voice_provider", "none"),
+        "voice_name": payload.get("voice_name", "ar-EG-ShakirNeural"),
+        "voice_rate": payload.get("voice_rate", "+0%"),
+        "voice_scope": payload.get("voice_scope", "q_exp"),
+        "voice_vol": float(payload.get("voice_vol", 1.0)),
+        "auto_ducking": bool(payload.get("auto_ducking", True)),
         "custom_music_path": music_path,
         "auto_timing": bool(payload.get("auto_timing", True)),
         "q_read_sec": float(payload.get("q_read_sec", 3.0)),
@@ -308,9 +318,55 @@ def health():
     return {
         "ok": True,
         "engine": "playwright-ffmpeg",
+        "tts": "edge-neural",
         "max_concurrent_jobs": MAX_CONCURRENT_JOBS,
         "max_questions": MAX_QUESTIONS,
     }
+
+
+ALLOWED_EDGE_VOICES = {
+    "ar-EG-ShakirNeural",
+    "ar-EG-SalmaNeural",
+    "ar-SA-HamedNeural",
+    "ar-SA-ZariyahNeural",
+    "ar-AE-HamdanNeural",
+    "ar-SY-LaithNeural",
+}
+
+
+class TtsRequest(BaseModel):
+    text: str
+    voice: str = "ar-EG-ShakirNeural"
+    rate: str = "+0%"
+
+
+@app.post("/api/tts")
+async def api_tts(req: TtsRequest):
+    clean = ultra_silent_engine.normalize_arabic_speech(req.text)
+    if not clean:
+        raise HTTPException(status_code=400, detail="النص المطلوب نطقه فارغ.")
+    if len(clean) > 2500:
+        clean = clean[:2500]
+    voice = req.voice if req.voice in ALLOWED_EDGE_VOICES else "ar-EG-ShakirNeural"
+    rate = req.rate if re.match(r"^[+-]\d{1,2}%$", req.rate or "") else "+0%"
+
+    cache_key = hashlib.sha256(f"{voice}|{rate}|{clean}".encode("utf-8")).hexdigest()[:24]
+    cache_file = TTS_CACHE_DIR / f"{cache_key}.mp3"
+    if cache_file.exists():
+        return Response(content=cache_file.read_bytes(), media_type="audio/mpeg")
+
+    try:
+        import edge_tts
+    except ImportError:
+        raise HTTPException(status_code=501, detail="مكتبة edge-tts غير مثبتة على السيرفر.")
+
+    try:
+        comm = edge_tts.Communicate(clean, voice, rate=rate)
+        await comm.save(str(cache_file))
+        return Response(content=cache_file.read_bytes(), media_type="audio/mpeg")
+    except Exception as e:
+        cache_file.unlink(missing_ok=True)
+        raise HTTPException(status_code=502, detail=f"تعذر توليد الصوت من Edge TTS: {e}")
 
 
 @app.get("/api/samples")

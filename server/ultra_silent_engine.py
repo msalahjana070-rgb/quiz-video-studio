@@ -419,9 +419,122 @@ def _synth_music_track(total_sec: float, style: str = "calm_piano") -> np.ndarra
         buf[-fade_out:] *= np.linspace(1.0, 0.0, fade_out, dtype=np.float32)
     return buf
 
-def build_full_soundtrack(total_sec: float, sfx_events, out_wav: str, music_vol: float, sfx_vol: float, music_style: str = "calm_piano", custom_music_path: str = ""):
+CHEM_SPOKEN_RULES = [
+    (re.compile(r"KMnO[₄4]"), "برمنجنات البوتاسيوم"),
+    (re.compile(r"CH[₃3]COOH"), "حمض الأسيتيك"),
+    (re.compile(r"CH[₃3]COO[⁻\-]"), "أيون الأسيتات"),
+    (re.compile(r"Fe\(OH\)[₃3]"), "هيدروكسيد الحديد الثلاثي"),
+    (re.compile(r"Al\(OH\)[₃3]"), "هيدروكسيد الألومنيوم"),
+    (re.compile(r"NH[₄4]OH"), "هيدروكسيد الأمونيوم"),
+    (re.compile(r"Fe[₂2]O[₃3]"), "أكسيد الحديد الثلاثي"),
+    (re.compile(r"Fe[₃3]O[₄4]"), "أكسيد الحديد المغناطيسي"),
+    (re.compile(r"FeCl[₃3]"), "كلوريد الحديد الثلاثي"),
+    (re.compile(r"MnO[₂2]"), "ثاني أكسيد المنجنيز"),
+    (re.compile(r"MnCl[₂2]"), "كلوريد المنجنيز"),
+    (re.compile(r"AgNO[₃3]"), "نترات الفضة"),
+    (re.compile(r"AgCl"), "كلوريد الفضة"),
+    (re.compile(r"NaOH"), "هيدروكسيد الصوديوم"),
+    (re.compile(r"NaNO[₃3]"), "نترات الصوديوم"),
+    (re.compile(r"NaCl"), "كلوريد الصوديوم"),
+    (re.compile(r"H[₃3]O[⁺\+]"), "أيون الهيدرونيوم"),
+    (re.compile(r"AlO[₂2][⁻\-]"), "أيون الألومينات"),
+    (re.compile(r"CO[₂2]"), "ثاني أكسيد الكربون"),
+    (re.compile(r"H[₂2]O"), "الماء"),
+    (re.compile(r"HCl"), "حمض الهيدروكلوريك"),
+    (re.compile(r"CH[₄4]"), "غاز الميثان"),
+    (re.compile(r"NH[₃3]"), "غاز الأمونيا"),
+    (re.compile(r"PbS"), "كبريتيد الرصاص"),
+    (re.compile(r"Cl[₂2]"), "غاز الكلور"),
+    (re.compile(r"H[₂2]"), "غاز الهيدروجين"),
+    (re.compile(r"N[₂2]"), "غاز النيتروجين"),
+    (re.compile(r"O[₂2]"), "غاز الأكسجين"),
+    (re.compile(r"Mn[⁴4][⁺\+]"), "أيون المنجنيز الرباعي"),
+    (re.compile(r"Mn[²2][⁺\+]"), "أيون المنجنيز الثنائي"),
+    (re.compile(r"Fe[³3][⁺\+]"), "أيون الحديد الثلاثي"),
+    (re.compile(r"Fe[²2][⁺\+]"), "أيون الحديد الثنائي"),
+    (re.compile(r"Ti[⁴4][⁺\+]"), "أيون التيتانيوم الرباعي"),
+    (re.compile(r"Al[³3][⁺\+]"), "أيون الألومنيوم"),
+    (re.compile(r"Na[⁺\+]"), "أيون الصوديوم"),
+    (re.compile(r"2Cl[⁻\-]"), "أيونات الكلوريد"),
+    (re.compile(r"Cl[⁻\-]"), "أيون الكلوريد"),
+]
+
+def normalize_arabic_speech(raw_text: str) -> str:
+    t = (raw_text or "").strip()
+    if not t:
+        return ""
+    t = re.sub(r"\(\s*(?:aq|s|l|g)\s*\)", "", t, flags=re.I)
+    for pat, spoken in CHEM_SPOKEN_RULES:
+        t = pat.sub(f" {spoken} ", t)
+    t = t.replace("⇌", " في اتزان مع ").replace("→", " يعطي ").replace("←", " يعطي ")
+    t = re.sub(r"\s*>\s*", " أكبر من ", t)
+    t = re.sub(r"\s*<\s*", " أصغر من ", t)
+    t = re.sub(r"\s*=\s*", " يساوي ", t)
+    t = re.sub(r"\s*\+\s*", " زائد ", t)
+    t = re.sub(r"\.{3,}", " ", t)
+    t = re.sub(r"\s+", " ", t).strip()
+    return t
+
+async def _synth_edge_tts_pcm(text: str, voice: str, rate: str, work_dir: str, tag: str):
+    clean = normalize_arabic_speech(text)
+    if not clean:
+        return None
+    try:
+        import edge_tts
+    except ImportError:
+        return None
+    mp3_path = os.path.join(work_dir, f"tts_{tag}.mp3")
+    wav_path = os.path.join(work_dir, f"tts_{tag}.wav")
+    comm = edge_tts.Communicate(clean, voice or "ar-EG-ShakirNeural", rate=rate or "+0%")
+    await comm.save(mp3_path)
+    subprocess.run(
+        ["ffmpeg", "-y", "-loglevel", "error", "-i", mp3_path,
+         "-ar", str(SR), "-ac", "1", "-c:a", "pcm_s16le", wav_path],
+        check=True
+    )
+    with wave.open(wav_path, "rb") as wf:
+        pcm = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
+    for fp in (mp3_path, wav_path):
+        try:
+            os.remove(fp)
+        except Exception:
+            pass
+    return pcm
+
+def build_full_soundtrack(
+    total_sec: float,
+    sfx_events,
+    out_wav: str,
+    music_vol: float,
+    sfx_vol: float,
+    music_style: str = "calm_piano",
+    custom_music_path: str = "",
+    voice_events=None,
+    voice_vol: float = 1.0,
+    auto_ducking: bool = True,
+):
     n_samples = int(math.ceil((total_sec + 0.2) * SR))
     mix = np.zeros(n_samples, dtype=np.float32)
+    voice_events = voice_events or []
+
+    duck_env = None
+    if auto_ducking and voice_events and voice_vol > 0.01:
+        duck_env = np.ones(n_samples, dtype=np.float32)
+        ramp_down = int(0.18 * SR)
+        ramp_up = int(0.32 * SR)
+        floor = 0.22
+        for t_sec, pcm in voice_events:
+            if pcm is None or len(pcm) == 0:
+                continue
+            s0 = max(0, int(round(t_sec * SR)))
+            s1 = min(n_samples, s0 + len(pcm))
+            p0 = max(0, s0 - ramp_down)
+            if s0 > p0:
+                duck_env[p0:s0] = np.minimum(duck_env[p0:s0], np.linspace(1.0, floor, s0 - p0, dtype=np.float32))
+            duck_env[s0:s1] = floor
+            p1 = min(n_samples, s1 + ramp_up)
+            if p1 > s1:
+                duck_env[s1:p1] = np.minimum(duck_env[s1:p1], np.linspace(floor, 1.0, p1 - s1, dtype=np.float32))
 
     if music_vol > 0.005 and music_style != "none":
         if custom_music_path and os.path.exists(custom_music_path):
@@ -441,9 +554,15 @@ def build_full_soundtrack(total_sec: float, sfx_events, out_wav: str, music_vol:
             fo = min(take, int(1.5 * SR))
             raw_data[:fi] *= np.linspace(0.0, 1.0, fi, dtype=np.float32)
             raw_data[take - fo:take] *= np.linspace(1.0, 0.0, fo, dtype=np.float32)
-            mix[:take] += raw_data[:take] * (music_vol * 0.45)
+            music_part = raw_data[:take] * (music_vol * 0.45)
+            if duck_env is not None:
+                music_part *= duck_env[:take]
+            mix[:take] += music_part
         else:
-            mix[:n_samples] += _synth_music_track(total_sec + 0.2, style=music_style)[:n_samples] * (music_vol * 0.78)
+            music_part = _synth_music_track(total_sec + 0.2, style=music_style)[:n_samples] * (music_vol * 0.78)
+            if duck_env is not None:
+                music_part *= duck_env[:len(music_part)]
+            mix[:len(music_part)] += music_part
 
     if sfx_vol > 0.005:
         cache = {}
@@ -455,6 +574,16 @@ def build_full_soundtrack(total_sec: float, sfx_events, out_wav: str, music_vol:
             if 0 <= pos < n_samples:
                 end = min(n_samples, pos + len(arr))
                 mix[pos:end] += arr[:end - pos] * sfx_vol
+
+    if voice_events and voice_vol > 0.005:
+        v_gain = float(voice_vol) * 0.96
+        for t_sec, pcm in voice_events:
+            if pcm is None or len(pcm) == 0:
+                continue
+            pos = int(round(t_sec * SR))
+            if 0 <= pos < n_samples:
+                end = min(n_samples, pos + len(pcm))
+                mix[pos:end] += pcm[:end - pos] * v_gain
 
     mix = np.tanh(mix * 0.92)
     i16 = (np.clip(mix, -1.0, 1.0) * 32767.0).astype(np.int16)
@@ -1291,6 +1420,12 @@ async def render_ultra_video(cfg):
             add_frame(fp_intro, float(cfg.get("intro_sec", 3.0)))
             prev_scene_png = fp_intro
 
+        voice_events = []
+        use_edge_voice = cfg.get("voice_provider") == "edge"
+        voice_name = cfg.get("voice_name", "ar-EG-ShakirNeural")
+        voice_rate = cfg.get("voice_rate", "+0%")
+        voice_scope = cfg.get("voice_scope", "q_exp")
+
         total_q = len(questions)
         for idx, q in enumerate(questions, start=1):
             print(f"PROGRESS:{idx}:{total_q}:جاري تجهيز سؤال {q['num']} ({idx} من {total_q})...", flush=True)
@@ -1298,8 +1433,33 @@ async def render_ultra_video(cfg):
             cards = q["cards_hl"] if highlight_kw else q["cards_plain"]
             diag_uri = img_file_to_data_uri(q.get("image") or "")
 
+            q_pcm = None
+            opts_pcm = None
+            exp_pcm = None
+            if use_edge_voice:
+                if voice_scope in ("q_exp", "q_opts_exp", "q_only"):
+                    q_pcm = await _synth_edge_tts_pcm(
+                        f"السؤال رقم {q['num']}. {q['question_raw']}",
+                        voice_name, voice_rate, work_dir, f"q{idx}"
+                    )
+                if voice_scope == "q_opts_exp":
+                    opts_txt = ". ".join(f"{o['letter']}، {o['raw']}" for o in q["options"])
+                    opts_pcm = await _synth_edge_tts_pcm(opts_txt, voice_name, voice_rate, work_dir, f"o{idx}")
+                if voice_scope in ("q_exp", "q_opts_exp", "exp_only"):
+                    co = q["options"][q["correct_index"]] if q["options"] else None
+                    ans_intro = f"الإجابة الصحيحة هي {co['letter']}، {co['raw']}. " if co else ""
+                    exp_pcm = await _synth_edge_tts_pcm(
+                        ans_intro + (q["exp_raw"] or ""),
+                        voice_name, voice_rate, work_dir, f"e{idx}"
+                    )
+
             q_read = q_read_base + (min(2.5, max(0.0, (len(q["question_raw"]) - 90) / 80.0)) if auto_timing else 0.0)
+            if q_pcm is not None:
+                q_read = max(q_read, len(q_pcm) / float(SR) + 0.45)
+
             exp_hold = exp_hold_base + (min(4.0, max(0.0, (len(q["exp_raw"]) - 120) / 65.0)) if auto_timing else 0.0)
+            if exp_pcm is not None:
+                exp_hold = max(exp_hold, len(exp_pcm) / float(SR) + 0.65)
 
             base = {
                 "topTitle": cfg.get("top_title", "مراجعة ليلة الامتحان | أسئلة اختيار من متعدد"),
@@ -1328,11 +1488,18 @@ async def render_ultra_video(cfg):
             fp_q = await snap_quiz({**base, "visibleOpts": 0, "revealAnswer": False, "phase": cur_t}, f"f{step_id:05d}")
             add_transition(fp_q, f"tr_q{idx}")
             sfx_events.append((cur_t, "q_in"))
+            if q_pcm is not None:
+                voice_events.append((cur_t + 0.15, q_pcm))
             add_frame(fp_q, q_read)
+
+            eff_opt_step = opt_step_sec
+            if opts_pcm is not None and len(q["options"]) > 0:
+                eff_opt_step = max(opt_step_sec, (len(opts_pcm) / float(SR) + 0.35) / len(q["options"]))
+                voice_events.append((cur_t + 0.08, opts_pcm))
 
             for oc in range(1, len(q["options"]) + 1):
                 sfx_events.append((cur_t, "opt_pop"))
-                hold_o = max(0.15, opt_step_sec - 0.10)
+                hold_o = max(0.15, eff_opt_step - 0.10)
                 for fi, ev in enumerate((0.30, 0.70, 1.0)):
                     step_id += 1
                     fp = await snap_quiz({
@@ -1367,7 +1534,9 @@ async def render_ultra_video(cfg):
 
             if answer_mode == "lift":
                 sfx_events.append((cur_t, "lift"))
-                hold_final = exp_hold if exp_html else 2.2
+                if exp_pcm is not None:
+                    voice_events.append((cur_t + 0.20, exp_pcm))
+                hold_final = exp_hold if (exp_html or exp_pcm is not None) else 2.2
                 for fi, (lp, ea, dur_f) in enumerate((
                     (0.18, 0.00, 0.045),
                     (0.42, 0.15, 0.045),
@@ -1384,12 +1553,14 @@ async def render_ultra_video(cfg):
                     }, f"f{step_id:05d}")
                     add_frame(fp, dur_f)
                     last_q_png = fp
-            elif exp_html:
+            elif exp_html or exp_pcm is not None:
+                if exp_pcm is not None:
+                    voice_events.append((cur_t + 0.15, exp_pcm))
                 for fi, (ea, dur_f) in enumerate(((0.35, 0.06), (0.75, 0.06), (1.00, exp_hold))):
                     step_id += 1
                     fp = await snap_quiz({
                         **base, "visibleOpts": len(q["options"]), "revealAnswer": True,
-                        "showExp": True, "expAlpha": ea, "phase": cur_t
+                        "showExp": bool(exp_html), "expAlpha": ea, "phase": cur_t
                     }, f"f{step_id:05d}")
                     add_frame(fp, dur_f)
                     last_q_png = fp
@@ -1413,7 +1584,7 @@ async def render_ultra_video(cfg):
 
         await browser.close()
 
-    print(f"PROGRESS:{total_q}:{total_q}:جاري دمج الموسيقى الخفيفة وتصدير MP4 قياسي لواتساب ويوتيوب...", flush=True)
+    print(f"PROGRESS:{total_q}:{total_q}:جاري دمج الصوت والموسيقى وتصدير MP4 قياسي لواتساب ويوتيوب...", flush=True)
     audio_wav = os.path.join(work_dir, "soundtrack.wav")
     build_full_soundtrack(
         total_sec=cur_t,
@@ -1423,6 +1594,9 @@ async def render_ultra_video(cfg):
         sfx_vol=float(cfg.get("sfx_vol", 0.65)),
         music_style=cfg.get("music_style", "calm_piano"),
         custom_music_path=cfg.get("custom_music_path", ""),
+        voice_events=voice_events,
+        voice_vol=float(cfg.get("voice_vol", 1.0)),
+        auto_ducking=bool(cfg.get("auto_ducking", True)),
     )
 
     concat_file = os.path.join(work_dir, "frames.txt")
